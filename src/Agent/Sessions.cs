@@ -9,12 +9,14 @@ public sealed class Sessions
 {
     private readonly FileLog _log;
     private readonly bool _dryRun;
+    private readonly bool _allowReattach;
     private readonly SemaphoreSlim _moveLock = new(1, 1);
 
-    public Sessions(FileLog log, bool dryRun)
+    public Sessions(FileLog log, bool dryRun, bool allowReattachDisconnected)
     {
         _log = log;
         _dryRun = dryRun;
+        _allowReattach = allowReattachDisconnected;
     }
 
     public StatusDto GetStatus()
@@ -47,20 +49,29 @@ public sealed class Sessions
             var console = sessions.FirstOrDefault(s => s.Id == consoleId);
             var consoleHasUser = console is { State: "Active" } && !string.IsNullOrEmpty(console.User);
 
-            // 1) A live Remote Desktop session: move it to the console.
-            // 2) Otherwise, if nobody is signed in on the console, reattach a disconnected user session
-            //    (e.g. Remote Desktop was closed without signing out), so the stream doesn't show the lock screen.
+            // 1) A live Remote Desktop session (you were just using it): move it to the console.
+            // 2) A session left disconnected (Remote Desktop closed without signing out) is only reattached
+            //    when AllowReattachDisconnected is on. By default it is not: Moonlight then shows the lock screen
+            //    and a normal sign-in is needed, so nobody at the home PC gets an unlocked desktop unasked.
             var target = ActiveRdp(sessions);
-            if (target is null && !consoleHasUser)
+            var disconnected = consoleHasUser ? null
+                : sessions.FirstOrDefault(s => s.State == "Disconnected" && !string.IsNullOrEmpty(s.User));
+
+            if (target is null && disconnected is not null)
             {
-                target = sessions.FirstOrDefault(s => s.State == "Disconnected" && !string.IsNullOrEmpty(s.User));
+                if (!_allowReattach)
+                {
+                    return new ToConsoleResultDto(false, false,
+                        "Session is disconnected; sign in on the lock screen in Moonlight.", NeedsSignIn: true);
+                }
+                target = disconnected;
             }
 
             if (target is null)
             {
                 return consoleHasUser
                     ? new ToConsoleResultDto(false, true, $"Already on console (session {consoleId}, {console!.User}).")
-                    : new ToConsoleResultDto(false, false, "No user session to move: sign in at the home PC once.");
+                    : new ToConsoleResultDto(false, false, "Nobody is signed in: sign in on the lock screen in Moonlight.", NeedsSignIn: true);
             }
 
             var args = $"{target.Id} /dest:console";
@@ -94,6 +105,39 @@ public sealed class Sessions
 
             _log.Info($"Session {target.Id} moved to console");
             return new ToConsoleResultDto(true, false, $"Moved session {target.Id} ({target.User}) to the console.");
+        }
+        finally
+        {
+            _moveLock.Release();
+        }
+    }
+
+    /// <summary>Locks the home PC's screen by disconnecting the signed-in console session (password/PIN needed to return).</summary>
+    public async Task<LockResultDto> LockAsync(CancellationToken ct)
+    {
+        await _moveLock.WaitAsync(ct);
+        try
+        {
+            var consoleId = ConsoleSessionId();
+            var console = Enumerate().FirstOrDefault(s => s.Id == consoleId);
+            if (console is not { State: "Active" } || string.IsNullOrEmpty(console.User))
+                return new LockResultDto(false, "Nobody is signed in on the home PC's screen; it is already locked.");
+
+            if (_dryRun)
+            {
+                _log.Info($"[dry-run] would disconnect console session {consoleId} ({console.User})");
+                return new LockResultDto(false, $"Dry run: would lock session {consoleId} ({console.User}).");
+            }
+
+            if (!WTSDisconnectSession(IntPtr.Zero, consoleId, false))
+            {
+                var err = Marshal.GetLastWin32Error();
+                _log.Error($"WTSDisconnectSession({consoleId}) failed: {err}");
+                return new LockResultDto(false, $"Could not lock (error {err}).");
+            }
+
+            _log.Info($"Locked: disconnected console session {consoleId} ({console.User})");
+            return new LockResultDto(true, $"Home PC locked ({console.User}).");
         }
         finally
         {
@@ -202,4 +246,7 @@ public sealed class Sessions
 
     [DllImport("kernel32.dll")]
     private static extern uint WTSGetActiveConsoleSessionId();
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    private static extern bool WTSDisconnectSession(IntPtr hServer, int sessionId, bool wait);
 }

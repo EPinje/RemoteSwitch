@@ -27,6 +27,15 @@ public sealed class ClientConfig
     /// <summary>Optional Windows user name for Remote Desktop (never the password).</summary>
     public string RdpUsername { get; set; } = "";
 
+    /// <summary>
+    /// Opens Work mode from a generated .rdp file instead of "mstsc /v:". Off by default: Windows shows an
+    /// "Unknown publisher" warning every time an unsigned .rdp file is opened.
+    /// </summary>
+    public bool RdpUseFile { get; set; }
+
+    /// <summary>Sync clipboard text both ways while Moonlight is running.</summary>
+    public bool ClipboardSync { get; set; } = true;
+
     public bool Hotkeys { get; set; } = true;
 
     /// <summary>DPAPI (CurrentUser) protected agent token, base64.</summary>
@@ -89,7 +98,54 @@ public sealed class ClientConfig
 
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("RemoteSwitch.v1");
 
-    /// <summary>Writes the .rdp file used for Work mode and returns its path.</summary>
+    /// <summary>
+    /// Prepares a direct "mstsc /v:" launch: puts the clipboard and monitor choices into the user's own
+    /// Documents\Default.rdp (which mstsc reads for /v: connections) and the Remote Desktop username
+    /// into mstsc's per-server username hint. Other lines of Default.rdp are kept as they are.
+    /// </summary>
+    public void PrepareDirectLaunch()
+    {
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Default.rdp");
+        var wanted = new Dictionary<string, string>
+        {
+            ["redirectclipboard:i:"] = RdpRedirectClipboard ? "1" : "0",
+            ["use multimon:i:"] = RdpUseAllMonitors ? "1" : "0",
+        };
+        if (RdpUseAllMonitors) wanted["screen mode id:i:"] = "2";
+
+        var lines = File.Exists(path)
+            ? File.ReadAllLines(path).Where(l => l.Length > 0).ToList() // detects the UTF-16 BOM
+            : new List<string>();
+
+        foreach (var (key, value) in wanted)
+        {
+            var i = lines.FindIndex(l => l.StartsWith(key, StringComparison.OrdinalIgnoreCase));
+            if (i >= 0) lines[i] = key + value;
+            else lines.Add(key + value);
+        }
+
+        try
+        {
+            var attrs = File.Exists(path) ? File.GetAttributes(path) : FileAttributes.Normal;
+            if (attrs.HasFlag(FileAttributes.Hidden)) File.SetAttributes(path, attrs & ~FileAttributes.Hidden);
+            File.WriteAllLines(path, lines, Encoding.Unicode);
+            File.SetAttributes(path, attrs.HasFlag(FileAttributes.Hidden) ? attrs : FileAttributes.Hidden | FileAttributes.Archive);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ClientLog.Write($"Could not update {path}: {ex.Message}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(RdpUsername))
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
+                $@"Software\Microsoft\Terminal Server Client\Servers\{HostAddress}");
+            if (!string.Equals(key.GetValue("UsernameHint") as string, RdpUsername.Trim(), StringComparison.OrdinalIgnoreCase))
+                key.SetValue("UsernameHint", RdpUsername.Trim());
+        }
+    }
+
+    /// <summary>Writes the .rdp file used for Work mode when RdpUseFile is on, and returns its path.</summary>
     public string WriteRdpFile()
     {
         var path = Path.Combine(Path.GetDirectoryName(FilePath)!, "home.rdp");

@@ -9,6 +9,13 @@ public sealed class AgentConfig
     public string Token { get; set; } = "";
     public int Port { get; set; } = Protocol.DefaultPort;
 
+    /// <summary>
+    /// When true, Play may also bring a *disconnected* session back to the console without a password.
+    /// Off by default: then only a live Remote Desktop session is taken over, and a disconnected
+    /// session needs a normal sign-in on the lock screen.
+    /// </summary>
+    public bool AllowReattachDisconnected { get; set; }
+
     public static string DefaultDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RemoteSwitch");
 

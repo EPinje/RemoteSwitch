@@ -6,6 +6,7 @@ using RemoteSwitch.Client;
 //   RemoteSwitch.exe                    tray mode (single instance)
 //   RemoteSwitch.exe --work             switch to Work mode once and exit
 //   RemoteSwitch.exe --play [app]       switch to Play mode once and exit
+//   RemoteSwitch.exe --lock             close Moonlight, lock the home PC and exit
 //   RemoteSwitch.exe --status           print the home status and exit
 //   --config <path>                     use another client.json (testing)
 //
@@ -19,7 +20,7 @@ internal static class Program
         var configPath = ArgValue(args, "--config");
         var cfg = ClientConfig.Load(configPath);
 
-        if (Has(args, "--work") || Has(args, "--play") || Has(args, "--status"))
+        if (Has(args, "--work") || Has(args, "--play") || Has(args, "--status") || Has(args, "--lock"))
             return RunOnce(args, cfg);
 
         using var mutex = new Mutex(true, @"Local\RemoteSwitch.Tray", out var first);
@@ -52,6 +53,8 @@ internal static class Program
                 result = Switcher.Describe(switcher.StatusAsync().GetAwaiter().GetResult());
             else if (Has(args, "--work"))
                 result = switcher.WorkAsync(progress).GetAwaiter().GetResult();
+            else if (Has(args, "--lock"))
+                result = switcher.LockHomeAsync().GetAwaiter().GetResult();
             else
                 result = switcher.PlayAsync(ArgValue(args, "--play"), progress).GetAwaiter().GetResult();
 

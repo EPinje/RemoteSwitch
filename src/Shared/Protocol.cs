@@ -12,6 +12,12 @@ public static class Protocol
 
     public const string StatusPath = "/status";
     public const string ToConsolePath = "/to-console";
+    public const string LockPath = "/lock";
+    public const string ClipboardPath = "/clipboard";
+    public const string ClipboardSeqPath = "/clipboard/seq";
+
+    /// <summary>Largest clipboard text accepted, in characters.</summary>
+    public const int MaxClipboardChars = 1_000_000;
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -49,5 +55,14 @@ public sealed record StatusDto(
     IReadOnlyList<SessionInfo> Sessions,
     bool DryRun);
 
-/// <summary>Answer to POST /to-console.</summary>
-public sealed record ToConsoleResultDto(bool Moved, bool AlreadyOnConsole, string Reason);
+/// <summary>Answer to POST /to-console. NeedsSignIn: a disconnected session exists but is not reattached by policy.</summary>
+public sealed record ToConsoleResultDto(bool Moved, bool AlreadyOnConsole, string Reason, bool NeedsSignIn = false);
+
+/// <summary>Answer to POST /lock.</summary>
+public sealed record LockResultDto(bool Locked, string Reason);
+
+/// <summary>Clipboard text with the home PC's clipboard sequence number. Text is null when not text or empty.</summary>
+public sealed record ClipboardDto(long Seq, string? Text);
+
+/// <summary>Body of PUT /clipboard.</summary>
+public sealed record ClipboardSetDto(string Text);

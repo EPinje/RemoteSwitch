@@ -16,7 +16,9 @@ public sealed class SettingsForm : Form
     private readonly TextBox _rdpUser = new();
     private readonly CheckBox _allMonitors = new() { Text = "Use all my monitors", AutoSize = true };
     private readonly CheckBox _clipboard = new() { Text = "Share clipboard", AutoSize = true };
-    private readonly CheckBox _hotkeys = new() { Text = "Hotkeys: Ctrl+Alt+W = Work, Ctrl+Alt+P = Play (restart app to apply)", AutoSize = true };
+    private readonly CheckBox _rdpUseFile = new() { Text = "Open Work mode from an .rdp file (shows Windows' publisher warning each time)", AutoSize = true };
+    private readonly CheckBox _clipboardSync = new() { Text = "Sync clipboard text with the home PC while Moonlight is running", AutoSize = true };
+    private readonly CheckBox _hotkeys = new() { Text = "Hotkeys: Ctrl+Alt+W = Work, Ctrl+Alt+P = Play, Ctrl+Alt+L = Lock (restart app to apply)", AutoSize = true };
     private readonly Label _testResult = new() { AutoSize = true, MaximumSize = new Size(420, 0) };
 
     public SettingsForm(ClientConfig cfg)
@@ -59,6 +61,8 @@ public sealed class SettingsForm : Form
         Row("Remote Desktop user (optional)", _rdpUser);
         Wide(_allMonitors);
         Wide(_clipboard);
+        Wide(_rdpUseFile);
+        Wide(_clipboardSync);
         Wide(_hotkeys);
 
         var test = new Button { Text = "Test connection", AutoSize = true };
@@ -93,6 +97,8 @@ public sealed class SettingsForm : Form
         _rdpUser.Text = _cfg.RdpUsername;
         _allMonitors.Checked = _cfg.RdpUseAllMonitors;
         _clipboard.Checked = _cfg.RdpRedirectClipboard;
+        _rdpUseFile.Checked = _cfg.RdpUseFile;
+        _clipboardSync.Checked = _cfg.ClipboardSync;
         _hotkeys.Checked = _cfg.Hotkeys;
     }
 
@@ -122,6 +128,8 @@ public sealed class SettingsForm : Form
         _cfg.RdpUsername = _rdpUser.Text.Trim();
         _cfg.RdpUseAllMonitors = _allMonitors.Checked;
         _cfg.RdpRedirectClipboard = _clipboard.Checked;
+        _cfg.RdpUseFile = _rdpUseFile.Checked;
+        _cfg.ClipboardSync = _clipboardSync.Checked;
         _cfg.Hotkeys = _hotkeys.Checked;
         _cfg.Save();
     }

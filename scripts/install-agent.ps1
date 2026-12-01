@@ -15,10 +15,16 @@
   Only print the existing token and exit.
 .PARAMETER NewToken
   Replace the token with a new one (the client must then be updated).
+.PARAMETER AllowReattach
+  Let Play also bring a session that was left *disconnected* back to the screen without a password.
+  Off by default: then Play only takes over a live Remote Desktop session, and after a disconnected one
+  you sign in on the lock screen in Moonlight. Each run of this script sets the option again (on only
+  when the switch is given).
 #>
 param(
     [switch]$ShowToken,
     [switch]$NewToken,
+    [switch]$AllowReattach,
     [int]$Port = 47800
 )
 $ErrorActionPreference = 'Stop'
@@ -74,8 +80,14 @@ if (-not $token) {
     [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     $token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 }
-[ordered]@{ token = $token; port = $Port } | ConvertTo-Json | Set-Content -Path $configPath -Encoding UTF8
+[ordered]@{ token = $token; port = $Port; allowReattachDisconnected = [bool]$AllowReattach } |
+    ConvertTo-Json | Set-Content -Path $configPath -Encoding UTF8
 Write-Host "Config written to $configPath (SYSTEM/Administrators only)"
+if ($AllowReattach) {
+    Write-Warning 'Reattach is ON: Play can unlock a disconnected session on the home screen without a password.'
+} else {
+    Write-Host 'Reattach is off: after a disconnected session, sign in on the lock screen in Moonlight.'
+}
 
 # 3) Scheduled task: SYSTEM, at startup, restart if it stops
 $action    = New-ScheduledTaskAction -Execute (Join-Path $installDir $exeName) -WorkingDirectory $installDir

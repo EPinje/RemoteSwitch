@@ -24,10 +24,22 @@ public sealed class Switcher
             if (await CloseMoonlightAsync())
                 progress?.Report("Closed Moonlight.");
 
-            var rdpFile = _cfg.WriteRdpFile();
-            ClientLog.Write($"Work: launching mstsc {rdpFile}");
-            _rdp = Process.Start(new ProcessStartInfo(MstscPath) { ArgumentList = { rdpFile }, UseShellExecute = false })
-                   ?? throw new SwitchException("Could not start Remote Desktop (mstsc.exe).");
+            var psi = new ProcessStartInfo(MstscPath) { UseShellExecute = false };
+            if (_cfg.RdpUseFile)
+            {
+                // Generated .rdp file: Windows shows its "Unknown publisher" warning every time.
+                psi.ArgumentList.Add(_cfg.WriteRdpFile());
+            }
+            else
+            {
+                // Direct launch: no .rdp file, so no publisher warning; settings come from Default.rdp.
+                _cfg.PrepareDirectLaunch();
+                psi.ArgumentList.Add("/v:" + _cfg.HostAddress);
+                if (_cfg.RdpUseAllMonitors) psi.ArgumentList.Add("/multimon");
+            }
+
+            ClientLog.Write($"Work: launching mstsc {string.Join(' ', psi.ArgumentList)}");
+            _rdp = Process.Start(psi) ?? throw new SwitchException("Could not start Remote Desktop (mstsc.exe).");
 
             return _cfg.RdpUseAllMonitors
                 ? "Work mode: Remote Desktop on all monitors."
@@ -64,14 +76,34 @@ public sealed class Switcher
                 await WaitForConsoleAsync(agent);
                 await Task.Delay(1500); // let the streaming host pick up the console display
             }
-            else if (!result.AlreadyOnConsole && !before.DryRun)
+            else if (!result.AlreadyOnConsole && !result.NeedsSignIn && !before.DryRun)
             {
                 throw new SwitchException(result.Reason);
             }
 
             await CloseMoonlightAsync();
             LaunchMoonlight(app);
-            return $"Play mode: streaming \"{app}\" with Moonlight.";
+            return result.NeedsSignIn
+                ? $"Play mode: streaming \"{app}\". Sign in on the lock screen in Moonlight."
+                : $"Play mode: streaming \"{app}\" with Moonlight.";
+        }
+        finally
+        {
+            _busy.Release();
+        }
+    }
+
+    /// <summary>Close Moonlight and lock the home PC's screen.</summary>
+    public async Task<string> LockHomeAsync()
+    {
+        await EnterAsync();
+        try
+        {
+            await CloseMoonlightAsync();
+            using var agent = new AgentClient(_cfg);
+            var r = await agent.LockAsync();
+            ClientLog.Write($"Lock: locked={r.Locked} ({r.Reason})");
+            return r.Reason;
         }
         finally
         {

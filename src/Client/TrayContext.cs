@@ -10,6 +10,7 @@ public sealed class TrayContext : ApplicationContext
     private readonly Switcher _switcher;
     private readonly NotifyIcon _tray;
     private readonly HotkeyWindow? _hotkeys;
+    private readonly ClipboardSync _clipboard;
     private readonly Icon _icon;
 
     public TrayContext(ClientConfig cfg)
@@ -27,6 +28,7 @@ public sealed class TrayContext : ApplicationContext
         };
         _tray.ContextMenuStrip.Opening += (_, _) => BuildMenu();
         _tray.DoubleClick += (_, _) => _ = RunAsync(() => _switcher.WorkAsync(Progress()));
+        _clipboard = new ClipboardSync(cfg, Notify);
         BuildMenu();
 
         if (cfg.Hotkeys)
@@ -34,7 +36,9 @@ public sealed class TrayContext : ApplicationContext
             _hotkeys = new HotkeyWindow();
             var w = _hotkeys.RegisterCtrlAlt(Keys.W, () => _ = RunAsync(() => _switcher.WorkAsync(Progress())));
             var p = _hotkeys.RegisterCtrlAlt(Keys.P, () => _ = RunAsync(() => _switcher.PlayAsync(null, Progress())));
-            if (!w || !p) Notify("Some hotkeys are taken by another app (Ctrl+Alt+W / Ctrl+Alt+P).", ToolTipIcon.Warning);
+            var l = _hotkeys.RegisterCtrlAlt(Keys.L, () => _ = RunAsync(_switcher.LockHomeAsync));
+            if (!w || !p || !l)
+                Notify("Some hotkeys are taken by another app (Ctrl+Alt+W / P / L).", ToolTipIcon.Warning);
         }
 
         if (!cfg.HasToken)
@@ -44,7 +48,7 @@ public sealed class TrayContext : ApplicationContext
         }
         else
         {
-            Notify("RemoteSwitch is running. Ctrl+Alt+W = Work, Ctrl+Alt+P = Play.", ToolTipIcon.Info);
+            Notify("RemoteSwitch is running. Ctrl+Alt+W = Work, Ctrl+Alt+P = Play, Ctrl+Alt+L = Lock home PC.", ToolTipIcon.Info);
         }
     }
 
@@ -77,6 +81,37 @@ public sealed class TrayContext : ApplicationContext
         var openMl = new ToolStripMenuItem("Open Moonlight (no handover)");
         openMl.Click += (_, _) => _ = RunAsync(() => { _switcher.OpenMoonlight(); return Task.FromResult("Opened Moonlight."); });
         m.Items.Add(openMl);
+
+        var lockHome = new ToolStripMenuItem("Lock home PC")
+        {
+            ShortcutKeyDisplayString = _cfg.Hotkeys ? "Ctrl+Alt+L" : null,
+        };
+        lockHome.Click += (_, _) => _ = RunAsync(_switcher.LockHomeAsync);
+        m.Items.Add(lockHome);
+
+        m.Items.Add(new ToolStripSeparator());
+
+        var sync = new ToolStripMenuItem("Clipboard sync while streaming")
+        {
+            Checked = _cfg.ClipboardSync,
+            CheckOnClick = true,
+            ToolTipText = _clipboard.Active ? "Active now (Moonlight is running)" : "Starts when Moonlight runs",
+        };
+        sync.CheckedChanged += (_, _) =>
+        {
+            _cfg.ClipboardSync = sync.Checked;
+            _cfg.Save();
+            _clipboard.Reset();
+        };
+        m.Items.Add(sync);
+
+        var send = new ToolStripMenuItem("Send clipboard to home");
+        send.Click += (_, _) => _ = RunAsync(_clipboard.SendNowAsync);
+        m.Items.Add(send);
+
+        var get = new ToolStripMenuItem("Get clipboard from home");
+        get.Click += (_, _) => _ = RunAsync(_clipboard.GetNowAsync);
+        m.Items.Add(get);
 
         m.Items.Add(new ToolStripSeparator());
 
@@ -149,7 +184,11 @@ public sealed class TrayContext : ApplicationContext
         _settings = new SettingsForm(_cfg);
         _settings.FormClosed += (_, _) =>
         {
-            if (_settings.DialogResult == DialogResult.OK) Notify("Settings saved.", ToolTipIcon.Info);
+            if (_settings.DialogResult == DialogResult.OK)
+            {
+                _clipboard.Reset();
+                Notify("Settings saved.", ToolTipIcon.Info);
+            }
             _settings = null;
         };
         _settings.Show();
@@ -168,6 +207,7 @@ public sealed class TrayContext : ApplicationContext
     protected override void ExitThreadCore()
     {
         _hotkeys?.Dispose();
+        _clipboard.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
         _icon.Dispose();

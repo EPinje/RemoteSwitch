@@ -27,12 +27,24 @@ public sealed class AgentClient : IDisposable
     public Task<ToConsoleResultDto> ToConsoleAsync(CancellationToken ct = default) =>
         SendAsync<ToConsoleResultDto>(HttpMethod.Post, Protocol.ToConsolePath, ct);
 
-    private async Task<T> SendAsync<T>(HttpMethod method, string path, CancellationToken ct)
+    public Task<LockResultDto> LockAsync(CancellationToken ct = default) =>
+        SendAsync<LockResultDto>(HttpMethod.Post, Protocol.LockPath, ct);
+
+    public async Task<long> ClipboardSeqAsync(CancellationToken ct = default) =>
+        (await SendAsync<ClipboardDto>(HttpMethod.Get, Protocol.ClipboardSeqPath, ct)).Seq;
+
+    public Task<ClipboardDto> GetClipboardAsync(CancellationToken ct = default) =>
+        SendAsync<ClipboardDto>(HttpMethod.Get, Protocol.ClipboardPath, ct);
+
+    public async Task<long> SetClipboardAsync(string text, CancellationToken ct = default) =>
+        (await SendAsync<ClipboardDto>(HttpMethod.Put, Protocol.ClipboardPath, ct, JsonContent.Create(new ClipboardSetDto(text), options: Protocol.Json))).Seq;
+
+    private async Task<T> SendAsync<T>(HttpMethod method, string path, CancellationToken ct, HttpContent? content = null)
     {
         HttpResponseMessage resp;
         try
         {
-            resp = await _http.SendAsync(new HttpRequestMessage(method, _base + path), ct);
+            resp = await _http.SendAsync(new HttpRequestMessage(method, _base + path) { Content = content }, ct);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
@@ -49,6 +61,10 @@ public sealed class AgentClient : IDisposable
                     throw new SwitchException("Too many wrong tokens: the home agent is locked for 5 minutes.");
                 case HttpStatusCode.Forbidden:
                     throw new SwitchException("Home agent refused this address (only Tailscale peers are allowed).");
+                case HttpStatusCode.RequestEntityTooLarge:
+                    throw new SwitchException("Clipboard text is too large (max 1 million characters).");
+                case HttpStatusCode.NotFound:
+                    throw new SwitchException("The home agent is an older version. Update it with install-agent.ps1.");
             }
 
             if (!resp.IsSuccessStatusCode)

@@ -9,8 +9,14 @@ using RemoteSwitch.Shared;
 //   RemoteSwitch.Agent.exe --dev           test mode: binds 127.0.0.1, uses .\agent.dev.json (created if missing),
 //                                          never runs tscon (dry run).
 //   --config <path>  --port <n>            optional overrides.
+//   RemoteSwitch.Agent.exe --clipboard-companion
+//                                          internal: started by the agent inside the user's session
+//                                          to read/write that user's clipboard over stdin/stdout.
 
-var dev = args.Contains("--dev", StringComparer.OrdinalIgnoreCase);
+if (args.Contains("--clipboard-companion", StringComparer.OrdinalIgnoreCase))
+    return ClipboardCompanion.Run();
+
+var dev =args.Contains("--dev", StringComparer.OrdinalIgnoreCase);
 var configPath = ArgValue(args, "--config")
     ?? (dev ? Path.Combine(Environment.CurrentDirectory, "agent.dev.json")
             : Path.Combine(AgentConfig.DefaultDirectory, "agent.json"));
@@ -41,14 +47,16 @@ catch (Exception ex)
 
 if (int.TryParse(ArgValue(args, "--port"), out var portOverride)) config.Port = portOverride;
 
-var sessions = new Sessions(log, dryRun: dev);
+var sessions = new Sessions(log, dryRun: dev, allowReattachDisconnected: config.AllowReattachDisconnected);
 var guard = new AuthGuard(config.Token, log);
+using var clipboard = new ClipboardHost(log);
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.Cancel();
 
-log.Info($"RemoteSwitch agent starting ({(dev ? "DEV / dry run" : "normal")}), config {configPath}");
+log.Info($"RemoteSwitch agent starting ({(dev ? "DEV / dry run" : "normal")}), config {configPath}, " +
+         $"reattach disconnected sessions: {(config.AllowReattachDisconnected ? "ON" : "off")}");
 
 while (!stop.IsCancellationRequested)
 {
@@ -66,7 +74,7 @@ while (!stop.IsCancellationRequested)
     WebApplication? app = null;
     try
     {
-        app = BuildApp(ip, config.Port, dev, sessions, guard, log);
+        app = BuildApp(ip, config.Port, dev, sessions, clipboard, guard, log);
         await app.StartAsync(stop.Token);
         log.Info($"Listening on http://{ip}:{config.Port}");
 
@@ -95,7 +103,7 @@ while (!stop.IsCancellationRequested)
 log.Info("RemoteSwitch agent stopped");
 return 0;
 
-static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessions, AuthGuard guard, FileLog log)
+static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessions, ClipboardHost clipboard, AuthGuard guard, FileLog log)
 {
     var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     {
@@ -105,6 +113,7 @@ static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessio
     builder.WebHost.ConfigureKestrel(o =>
     {
         o.AddServerHeader = false;
+        o.Limits.MaxRequestBodySize = 4 * 1024 * 1024; // clipboard text is capped at 1M chars
         o.Listen(ip, port);
     });
     builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.WriteIndented = true);
@@ -162,6 +171,61 @@ static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessio
         {
             log.Error($"to-console failed: {ex.Message}");
             return Results.Problem(ex.Message);
+        }
+    });
+
+    app.MapPost(Protocol.LockPath, async (HttpContext ctx) =>
+    {
+        try
+        {
+            log.Info($"lock requested by {ctx.Connection.RemoteIpAddress}");
+            return Results.Ok(await sessions.LockAsync(ctx.RequestAborted));
+        }
+        catch (Exception ex)
+        {
+            log.Error($"lock failed: {ex.Message}");
+            return Results.Problem(ex.Message);
+        }
+    });
+
+    app.MapGet(Protocol.ClipboardSeqPath, async (HttpContext ctx) =>
+    {
+        try
+        {
+            return Results.Ok(new ClipboardDto(await clipboard.SeqAsync(ctx.RequestAborted), null));
+        }
+        catch (Exception ex)
+        {
+            return Results.Problem(ex.Message, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+    });
+
+    app.MapGet(Protocol.ClipboardPath, async (HttpContext ctx) =>
+    {
+        try
+        {
+            return Results.Ok(await clipboard.GetAsync(ctx.RequestAborted));
+        }
+        catch (Exception ex)
+        {
+            return Results.Problem(ex.Message, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+    });
+
+    app.MapPut(Protocol.ClipboardPath, async (HttpContext ctx, ClipboardSetDto body) =>
+    {
+        if (body.Text is null) return Results.BadRequest();
+        if (body.Text.Length > Protocol.MaxClipboardChars)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        try
+        {
+            var seq = await clipboard.SetAsync(body.Text, ctx.RequestAborted);
+            log.Info($"clipboard set from {ctx.Connection.RemoteIpAddress} ({body.Text.Length} chars)");
+            return Results.Ok(new ClipboardDto(seq, null));
+        }
+        catch (Exception ex)
+        {
+            return Results.Problem(ex.Message, statusCode: StatusCodes.Status503ServiceUnavailable);
         }
     });
 

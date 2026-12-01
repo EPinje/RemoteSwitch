@@ -1,0 +1,231 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
+using RemoteSwitch.Shared;
+
+namespace RemoteSwitch.Agent;
+
+/// <summary>
+/// Clipboard of the user signed in on the console. Running as SYSTEM, it keeps a companion process
+/// ("--clipboard-companion") alive inside that user's session and talks to it over pipes.
+/// When not running as SYSTEM (dev mode), it uses this process's own clipboard.
+/// </summary>
+public sealed class ClipboardHost : IDisposable
+{
+    private readonly FileLog _log;
+    private readonly bool _useCompanion;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    private Process? _child;
+    private int _childSession = -1;
+    private StreamWriter? _toChild;
+    private StreamReader? _fromChild;
+
+    public ClipboardHost(FileLog log)
+    {
+        _log = log;
+        using var me = WindowsIdentity.GetCurrent();
+        _useCompanion = me.IsSystem;
+    }
+
+    public async Task<long> SeqAsync(CancellationToken ct) =>
+        (await SendAsync(new ClipboardCompanion.Request("seq", null), ct)).Seq;
+
+    public async Task<ClipboardDto> GetAsync(CancellationToken ct)
+    {
+        var r = await SendAsync(new ClipboardCompanion.Request("get", null), ct);
+        return new ClipboardDto(r.Seq, r.Text);
+    }
+
+    public async Task<long> SetAsync(string text, CancellationToken ct) =>
+        (await SendAsync(new ClipboardCompanion.Request("set", text), ct)).Seq;
+
+    private async Task<ClipboardCompanion.Response> SendAsync(ClipboardCompanion.Request req, CancellationToken ct)
+    {
+        var line = JsonSerializer.Serialize(req, ClipboardCompanion.Json);
+
+        ClipboardCompanion.Response resp;
+        if (!_useCompanion)
+        {
+            // Dev mode: same user, same session. Use an STA thread like the companion does.
+            ClipboardCompanion.Response? r = null;
+            var t = new Thread(() => r = ClipboardCompanion.Handle(line));
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+            await Task.Run(t.Join, ct);
+            resp = r!;
+        }
+        else
+        {
+            await _gate.WaitAsync(ct);
+            try
+            {
+                resp = await SendToCompanionAsync(line, ct);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+        if (!resp.Ok) throw new InvalidOperationException("Clipboard: " + resp.Error);
+        return resp;
+    }
+
+    private async Task<ClipboardCompanion.Response> SendToCompanionAsync(string line, CancellationToken ct)
+    {
+        EnsureCompanion();
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            await _toChild!.WriteLineAsync(line.AsMemory(), timeout.Token);
+            var answer = await _fromChild!.ReadLineAsync(timeout.Token)
+                         ?? throw new IOException("companion closed its output");
+            return JsonSerializer.Deserialize<ClipboardCompanion.Response>(answer, ClipboardCompanion.Json)
+                   ?? throw new IOException("empty companion answer");
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or JsonException)
+        {
+            _log.Warn($"Clipboard companion failed ({ex.Message}); it will be restarted on the next request.");
+            StopCompanion();
+            throw new InvalidOperationException("Clipboard companion did not answer.");
+        }
+    }
+
+    private void EnsureCompanion()
+    {
+        var session = (int)WTSGetActiveConsoleSessionId();
+        if (_child is { HasExited: false } && _childSession == session) return;
+
+        StopCompanion();
+        StartCompanion(session);
+    }
+
+    private void StartCompanion(int session)
+    {
+        if (!WTSQueryUserToken(session, out var userToken))
+            throw new InvalidOperationException("Nobody is signed in on the home PC's screen.");
+
+        using var userTokenHandle = new SafeAccessTokenHandle(userToken);
+        if (!DuplicateTokenEx(userToken, MAXIMUM_ALLOWED, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out var primary))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "DuplicateTokenEx failed");
+        using var primaryHandle = new SafeAccessTokenHandle(primary);
+
+        if (!CreateEnvironmentBlock(out var env, primary, false)) env = IntPtr.Zero;
+
+        var toChild = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
+        var fromChild = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
+        try
+        {
+            var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Unknown exe path");
+            var si = new STARTUPINFO
+            {
+                cb = Marshal.SizeOf<STARTUPINFO>(),
+                lpDesktop = @"winsta0\default",
+                dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW,
+                wShowWindow = 0, // SW_HIDE
+                hStdInput = toChild.ClientSafePipeHandle.DangerousGetHandle(),
+                hStdOutput = fromChild.ClientSafePipeHandle.DangerousGetHandle(),
+                hStdError = fromChild.ClientSafePipeHandle.DangerousGetHandle(),
+            };
+
+            var cmd = new StringBuilder($"\"{exe}\" --clipboard-companion");
+            if (!CreateProcessAsUser(primary, exe, cmd, IntPtr.Zero, IntPtr.Zero, true,
+                    CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, env, Path.GetDirectoryName(exe), ref si, out var pi))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessAsUser failed");
+
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+
+            toChild.DisposeLocalCopyOfClientHandle();
+            fromChild.DisposeLocalCopyOfClientHandle();
+
+            _child = Process.GetProcessById(pi.dwProcessId);
+            _childSession = session;
+            _toChild = new StreamWriter(toChild, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+            _fromChild = new StreamReader(fromChild, new UTF8Encoding(false));
+            _log.Info($"Clipboard companion started in session {session} (pid {pi.dwProcessId})");
+        }
+        catch
+        {
+            toChild.Dispose();
+            fromChild.Dispose();
+            throw;
+        }
+        finally
+        {
+            if (env != IntPtr.Zero) DestroyEnvironmentBlock(env);
+        }
+    }
+
+    private void StopCompanion()
+    {
+        try { _toChild?.Dispose(); } catch { /* ignore */ }
+        try { _fromChild?.Dispose(); } catch { /* ignore */ }
+        try
+        {
+            if (_child is { HasExited: false }) _child.Kill();
+        }
+        catch { /* ignore */ }
+        _child?.Dispose();
+        _child = null;
+        _toChild = null;
+        _fromChild = null;
+        _childSession = -1;
+    }
+
+    public void Dispose() => StopCompanion();
+
+    // ---- P/Invoke ----
+
+    private const uint MAXIMUM_ALLOWED = 0x02000000;
+    private const int SecurityImpersonation = 2;
+    private const int TokenPrimary = 1;
+    private const int STARTF_USESHOWWINDOW = 0x00000001;
+    private const int STARTF_USESTDHANDLES = 0x00000100;
+    private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+    private const uint CREATE_NO_WINDOW = 0x08000000;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct STARTUPINFO
+    {
+        public int cb;
+        public string? lpReserved;
+        public string? lpDesktop;
+        public string? lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput, hStdOutput, hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess, hThread;
+        public int dwProcessId, dwThreadId;
+    }
+
+    [DllImport("kernel32.dll")] private static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("wtsapi32.dll", SetLastError = true)] private static extern bool WTSQueryUserToken(int sessionId, out IntPtr token);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool DuplicateTokenEx(IntPtr existing, uint access, IntPtr attributes, int impersonation, int type, out IntPtr newToken);
+
+    [DllImport("userenv.dll", SetLastError = true)] private static extern bool CreateEnvironmentBlock(out IntPtr env, IntPtr token, bool inherit);
+    [DllImport("userenv.dll", SetLastError = true)] private static extern bool DestroyEnvironmentBlock(IntPtr env);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcessAsUser(IntPtr token, string app, StringBuilder cmd, IntPtr procAttr, IntPtr threadAttr,
+        bool inherit, uint flags, IntPtr env, string? cwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr h);
+}
