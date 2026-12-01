@@ -36,6 +36,9 @@ public sealed class ClientConfig
     /// <summary>Sync clipboard text both ways while Moonlight is running.</summary>
     public bool ClipboardSync { get; set; } = true;
 
+    /// <summary>Lock the home PC when you quit Moonlight (not when RemoteSwitch closes it to switch).</summary>
+    public bool LockWhenMoonlightCloses { get; set; } = true;
+
     public bool Hotkeys { get; set; } = true;
 
     /// <summary>DPAPI (CurrentUser) protected agent token, base64.</summary>

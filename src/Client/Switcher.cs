@@ -12,6 +12,29 @@ public sealed class Switcher
 
     public Switcher(ClientConfig cfg) => _cfg = cfg;
 
+    /// <summary>When RemoteSwitch itself last closed Moonlight (Work, Play restart, Lock). Auto-lock ignores those.</summary>
+    public DateTime LastSelfMoonlightClose { get; private set; } = DateTime.MinValue;
+
+    /// <summary>
+    /// Locks the home PC after the user quit Moonlight. Skipped while a switch is in progress.
+    /// Returns the result, or null when skipped.
+    /// </summary>
+    public async Task<LockResultDto?> AutoLockAsync()
+    {
+        if (!await _busy.WaitAsync(0)) return null;
+        try
+        {
+            using var agent = new AgentClient(_cfg);
+            var r = await agent.LockAsync();
+            ClientLog.Write($"Auto-lock after Moonlight closed: locked={r.Locked} ({r.Reason})");
+            return r;
+        }
+        finally
+        {
+            _busy.Release();
+        }
+    }
+
     public static string MstscPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "mstsc.exe");
 
@@ -179,10 +202,12 @@ public sealed class Switcher
     }
 
     /// <summary>Closes Moonlight if it runs. Returns true if something was closed.</summary>
-    private static async Task<bool> CloseMoonlightAsync()
+    private async Task<bool> CloseMoonlightAsync()
     {
         var procs = Process.GetProcessesByName("Moonlight");
         if (procs.Length == 0) return false;
+
+        LastSelfMoonlightClose = DateTime.UtcNow;
 
         foreach (var p in procs)
         {
@@ -203,6 +228,7 @@ public sealed class Switcher
                 }
             }
         }
+        LastSelfMoonlightClose = DateTime.UtcNow;
         ClientLog.Write("Closed Moonlight");
         return true;
     }

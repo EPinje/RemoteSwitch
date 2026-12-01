@@ -11,6 +11,8 @@ public sealed class TrayContext : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly HotkeyWindow? _hotkeys;
     private readonly ClipboardSync _clipboard;
+    private readonly System.Windows.Forms.Timer _moonlightWatch = new() { Interval = 2000 };
+    private bool _moonlightWasRunning;
     private readonly Icon _icon;
 
     public TrayContext(ClientConfig cfg)
@@ -29,6 +31,9 @@ public sealed class TrayContext : ApplicationContext
         _tray.ContextMenuStrip.Opening += (_, _) => BuildMenu();
         _tray.DoubleClick += (_, _) => _ = RunAsync(() => _switcher.WorkAsync(Progress()));
         _clipboard = new ClipboardSync(cfg, Notify);
+        _moonlightWasRunning = MoonlightRunning();
+        _moonlightWatch.Tick += async (_, _) => await WatchMoonlightAsync();
+        _moonlightWatch.Start();
         BuildMenu();
 
         if (cfg.Hotkeys)
@@ -137,6 +142,39 @@ public sealed class TrayContext : ApplicationContext
         m.Items.Add(exit);
     }
 
+    /// <summary>Locks the home PC when the user quits Moonlight (not when RemoteSwitch closed it to switch).</summary>
+    private async Task WatchMoonlightAsync()
+    {
+        var running = MoonlightRunning();
+        var justClosed = _moonlightWasRunning && !running;
+        _moonlightWasRunning = running;
+
+        if (!justClosed || !_cfg.LockWhenMoonlightCloses || !_cfg.HasToken) return;
+
+        // Grace period: a switch (from this app or a --play shortcut) restarts Moonlight within seconds.
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        if (MoonlightRunning()) return;
+        if (DateTime.UtcNow - _switcher.LastSelfMoonlightClose < TimeSpan.FromSeconds(20)) return;
+
+        try
+        {
+            var r = await _switcher.AutoLockAsync();
+            if (r is { Locked: true }) Notify("Moonlight closed: home PC locked.", ToolTipIcon.Info);
+        }
+        catch (SwitchException ex)
+        {
+            ClientLog.Write("Auto-lock failed: " + ex.Message);
+            Notify("Moonlight closed, but the home PC could not be locked: " + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private static bool MoonlightRunning()
+    {
+        var procs = System.Diagnostics.Process.GetProcessesByName("Moonlight");
+        foreach (var p in procs) p.Dispose();
+        return procs.Length > 0;
+    }
+
     private IProgress<string> Progress() => new Progress<string>(msg => Notify(msg, ToolTipIcon.None));
 
     private async Task RunAsync(Func<Task<string>> action)
@@ -207,6 +245,7 @@ public sealed class TrayContext : ApplicationContext
     protected override void ExitThreadCore()
     {
         _hotkeys?.Dispose();
+        _moonlightWatch.Dispose();
         _clipboard.Dispose();
         _tray.Visible = false;
         _tray.Dispose();

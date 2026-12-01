@@ -18,6 +18,7 @@ public sealed class SettingsForm : Form
     private readonly CheckBox _clipboard = new() { Text = "Share clipboard", AutoSize = true };
     private readonly CheckBox _rdpUseFile = new() { Text = "Open Work mode from an .rdp file (shows Windows' publisher warning each time)", AutoSize = true };
     private readonly CheckBox _clipboardSync = new() { Text = "Sync clipboard text with the home PC while Moonlight is running", AutoSize = true };
+    private readonly CheckBox _autoLock = new() { Text = "Lock the home PC when I quit Moonlight", AutoSize = true };
     private readonly CheckBox _hotkeys = new() { Text = "Hotkeys: Ctrl+Alt+W = Work, Ctrl+Alt+P = Play, Ctrl+Alt+L = Lock (restart app to apply)", AutoSize = true };
     private readonly Label _testResult = new() { AutoSize = true, MaximumSize = new Size(420, 0) };
 
@@ -63,6 +64,7 @@ public sealed class SettingsForm : Form
         Wide(_clipboard);
         Wide(_rdpUseFile);
         Wide(_clipboardSync);
+        Wide(_autoLock);
         Wide(_hotkeys);
 
         var test = new Button { Text = "Test connection", AutoSize = true };
@@ -99,6 +101,7 @@ public sealed class SettingsForm : Form
         _clipboard.Checked = _cfg.RdpRedirectClipboard;
         _rdpUseFile.Checked = _cfg.RdpUseFile;
         _clipboardSync.Checked = _cfg.ClipboardSync;
+        _autoLock.Checked = _cfg.LockWhenMoonlightCloses;
         _hotkeys.Checked = _cfg.Hotkeys;
     }
 
@@ -130,6 +133,7 @@ public sealed class SettingsForm : Form
         _cfg.RdpRedirectClipboard = _clipboard.Checked;
         _cfg.RdpUseFile = _rdpUseFile.Checked;
         _cfg.ClipboardSync = _clipboardSync.Checked;
+        _cfg.LockWhenMoonlightCloses = _autoLock.Checked;
         _cfg.Hotkeys = _hotkeys.Checked;
         _cfg.Save();
     }

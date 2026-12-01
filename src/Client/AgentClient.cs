@@ -5,7 +5,10 @@ using RemoteSwitch.Shared;
 
 namespace RemoteSwitch.Client;
 
-public sealed class SwitchException(string message) : Exception(message);
+public class SwitchException(string message) : Exception(message);
+
+/// <summary>The home PC can't do this right now (e.g. nobody is signed in on its screen). Not a fault.</summary>
+public sealed class HomeUnavailableException(string message) : SwitchException(message);
 
 /// <summary>Talks to the home agent over Tailscale.</summary>
 public sealed class AgentClient : IDisposable
@@ -69,8 +72,12 @@ public sealed class AgentClient : IDisposable
 
             if (!resp.IsSuccessStatusCode)
             {
-                var body = await resp.Content.ReadAsStringAsync(ct);
-                throw new SwitchException($"Home agent error {(int)resp.StatusCode}: {Trim(body)}");
+                var detail = ProblemDetail(await resp.Content.ReadAsStringAsync(ct));
+                if (resp.StatusCode == HttpStatusCode.ServiceUnavailable)
+                    throw new HomeUnavailableException(detail ?? "The home PC can't do that right now.");
+                throw new SwitchException(detail is null
+                    ? $"Home agent error {(int)resp.StatusCode}."
+                    : $"Home PC: {detail}");
             }
 
             return await resp.Content.ReadFromJsonAsync<T>(Protocol.Json, ct)
@@ -78,7 +85,21 @@ public sealed class AgentClient : IDisposable
         }
     }
 
-    private static string Trim(string s) => s.Length > 200 ? s[..200] + "…" : s;
+    /// <summary>Pulls the readable "detail" out of an error reply, if there is one.</summary>
+    private static string? ProblemDetail(string body)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("detail", out var d) && d.GetString() is { Length: > 0 } s)
+                return s.Length > 200 ? s[..200] + "…" : s;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // not JSON
+        }
+        return null;
+    }
 
     public void Dispose() => _http.Dispose();
 }

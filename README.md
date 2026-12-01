@@ -95,14 +95,16 @@ You then only enter your password.
 - **With Moonlight only** (no Remote Desktop before), Play just starts Moonlight.
 
 ### Lock home PC
-Lock disconnects your session from the home PC's own screen. Windows then shows the lock screen, and getting back in needs your password or PIN, either at the PC or through Moonlight. Lock the home PC whenever you're done streaming.
+Lock disconnects your session from the home PC's own screen. Windows then shows the lock screen, and getting back in needs your password or PIN, either at the PC or through Moonlight.
+
+**Automatic lock:** when you quit Moonlight yourself, RemoteSwitch locks the home PC automatically, and a short notice confirms it. This is on by default; turn it off with **Lock the home PC when I quit Moonlight** in Settings. It doesn't lock when RemoteSwitch closes Moonlight itself to switch: Work mode hands the session to Remote Desktop, and Play restarts Moonlight. Ctrl+Alt+L locks at any time.
 
 ### Clipboard sync
 While Moonlight is running and **Clipboard sync while streaming** is checked in the tray menu (on by default), copied **text** syncs both ways within about a second:
 - This PC → home: sent as soon as you copy.
 - Home → this PC: the home clipboard is checked every second.
 
-Only text is synced, up to 1 million characters. Images and files aren't. The tray menu's **Send clipboard to home** and **Get clipboard from home** work at any time, also without Moonlight. Inside Remote Desktop, Windows' own clipboard sharing is used instead.
+Only text is synced, up to 1 million characters. Images and files aren't. While nobody is signed in on the home PC's screen (it's locked, or your session is in Remote Desktop), there's no clipboard to sync with. Sync then pauses quietly and continues once you're signed in again. The tray menu's **Send clipboard to home** and **Get clipboard from home** work at any time, also without Moonlight. Inside Remote Desktop, Windows' own clipboard sharing is used instead.
 
 ## Settings
 Settings are stored in `%APPDATA%\RemoteSwitch\client.json`. The token is encrypted with Windows DPAPI for your user.
@@ -121,6 +123,7 @@ Settings are stored in `%APPDATA%\RemoteSwitch\client.json`. The token is encryp
 | Share clipboard | on | Windows' own clipboard sharing inside Remote Desktop |
 | Open Work mode from an .rdp file | off | The old way; shows Windows' publisher warning every time |
 | Clipboard sync while streaming | on | Text sync with the home PC while Moonlight runs |
+| Lock the home PC when I quit Moonlight | on | Locks the home PC when you close Moonlight yourself |
 | Hotkeys | on | Ctrl+Alt+W / P / L (restart the app to apply) |
 
 ## Security
@@ -136,7 +139,7 @@ Settings are stored in `%APPDATA%\RemoteSwitch\client.json`. The token is encryp
   - move a live Remote Desktop session to the screen
   - lock the screen
   - read and write clipboard text
-- **The session takeover in Play:** the agent runs as SYSTEM, so moving a live Remote Desktop session to the screen needs no password. Disconnected sessions are only reattached with `-AllowReattach`. After Play, anyone at the home PC can use your desktop, so **lock the home PC when you're done** (Ctrl+Alt+L).
+- **The session takeover in Play:** the agent runs as SYSTEM, so moving a live Remote Desktop session to the screen needs no password. Disconnected sessions are only reattached with `-AllowReattach`. While you stream, anyone at the home PC can use your desktop. The home PC locks automatically when you quit Moonlight, and Ctrl+Alt+L locks it at any time.
 - **Clipboard:**
   - Copied text travels to and from the home PC while sync is on.
   - Anyone with the token can read the home PC's clipboard text.

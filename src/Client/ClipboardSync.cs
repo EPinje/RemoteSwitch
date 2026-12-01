@@ -24,7 +24,9 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
     private bool _active;
     private long _homeSeq = -1;
     private string? _lastText;   // last text sent or received; used to skip echoes
-    private bool _warned;        // one warning per streaming session
+    private bool _warned;        // one pop-up per streaming session
+    private string? _lastLogged; // avoid writing the same message to the log every second
+    private bool _paused;        // home PC can't share its clipboard right now (nobody signed in on its screen)
 
     public ClipboardSync(ClientConfig cfg, Action<string, ToolTipIcon> notify)
     {
@@ -86,13 +88,15 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         {
             _homeSeq = -1;   // first poll only records the current state; nothing is overwritten at start
             _warned = false;
+            _lastLogged = null;
+            _paused = false;
             _poll.Start();
-            ClientLog.Write("Clipboard sync on (Moonlight is running)");
+            Log("Clipboard sync on (Moonlight is running)");
         }
         else
         {
             _poll.Stop();
-            ClientLog.Write("Clipboard sync off");
+            Log("Clipboard sync off");
         }
     }
 
@@ -111,6 +115,10 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         try
         {
             await PushAsync(text, force: false);
+        }
+        catch (HomeUnavailableException ex)
+        {
+            Pause(ex.Message);
         }
         catch (SwitchException ex)
         {
@@ -148,6 +156,13 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         {
             var agent = Agent();
             var seq = await agent.ClipboardSeqAsync();
+            if (_paused)
+            {
+                // Someone signed in again: start from the current state instead of pulling old text.
+                _paused = false;
+                _homeSeq = -1;
+                Log("Clipboard sync resumed (signed in on the home PC)");
+            }
             if (_homeSeq < 0 || seq == _homeSeq)
             {
                 _homeSeq = seq;
@@ -161,6 +176,10 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
             _lastText = dto.Text;
             WriteLocal(dto.Text); // triggers WM_CLIPBOARDUPDATE, which is skipped as an echo
         }
+        catch (HomeUnavailableException ex)
+        {
+            Pause(ex.Message);
+        }
         catch (SwitchException ex)
         {
             DropAgent();
@@ -172,12 +191,27 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         }
     }
 
+    /// <summary>Expected state (e.g. home PC locked): pause quietly, no pop-up, logged once.</summary>
+    private void Pause(string reason)
+    {
+        if (_paused) return;
+        _paused = true;
+        Log("Clipboard sync paused: " + reason);
+    }
+
     private void Warn(string message)
     {
-        ClientLog.Write("Clipboard sync: " + message);
+        Log("Clipboard sync: " + message);
         if (_warned) return;
         _warned = true;
         _notify("Clipboard sync: " + message, ToolTipIcon.Warning);
+    }
+
+    private void Log(string message)
+    {
+        if (message == _lastLogged) return;
+        _lastLogged = message;
+        ClientLog.Write(message);
     }
 
     private AgentClient Agent() => _agent ??= new AgentClient(_cfg);
