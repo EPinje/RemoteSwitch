@@ -1,0 +1,68 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using RemoteSwitch.Shared;
+
+namespace RemoteSwitch.Client;
+
+public sealed class SwitchException(string message) : Exception(message);
+
+/// <summary>Talks to the home agent over Tailscale.</summary>
+public sealed class AgentClient : IDisposable
+{
+    private readonly HttpClient _http;
+    private readonly string _base;
+
+    public AgentClient(ClientConfig cfg)
+    {
+        var token = cfg.GetToken() ?? throw new SwitchException("No agent token set. Open Settings and paste it.");
+        _base = $"http://{cfg.HostAddress}:{cfg.AgentPort}";
+        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+    }
+
+    public Task<StatusDto> GetStatusAsync(CancellationToken ct = default) =>
+        SendAsync<StatusDto>(HttpMethod.Get, Protocol.StatusPath, ct);
+
+    public Task<ToConsoleResultDto> ToConsoleAsync(CancellationToken ct = default) =>
+        SendAsync<ToConsoleResultDto>(HttpMethod.Post, Protocol.ToConsolePath, ct);
+
+    private async Task<T> SendAsync<T>(HttpMethod method, string path, CancellationToken ct)
+    {
+        HttpResponseMessage resp;
+        try
+        {
+            resp = await _http.SendAsync(new HttpRequestMessage(method, _base + path), ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            throw new SwitchException($"Home agent not reachable at {_base}. Is the home PC on and Tailscale connected?");
+        }
+
+        using (resp)
+        {
+            switch (resp.StatusCode)
+            {
+                case HttpStatusCode.Unauthorized:
+                    throw new SwitchException("Home agent rejected the token. Check it in Settings.");
+                case HttpStatusCode.TooManyRequests:
+                    throw new SwitchException("Too many wrong tokens: the home agent is locked for 5 minutes.");
+                case HttpStatusCode.Forbidden:
+                    throw new SwitchException("Home agent refused this address (only Tailscale peers are allowed).");
+            }
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                var body = await resp.Content.ReadAsStringAsync(ct);
+                throw new SwitchException($"Home agent error {(int)resp.StatusCode}: {Trim(body)}");
+            }
+
+            return await resp.Content.ReadFromJsonAsync<T>(Protocol.Json, ct)
+                   ?? throw new SwitchException("Home agent sent an empty answer.");
+        }
+    }
+
+    private static string Trim(string s) => s.Length > 200 ? s[..200] + "…" : s;
+
+    public void Dispose() => _http.Dispose();
+}

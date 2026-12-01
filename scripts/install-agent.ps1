@@ -1,0 +1,128 @@
+<#
+.SYNOPSIS
+  Installs the RemoteSwitch agent on the HOME PC. Run as administrator, from the folder that holds RemoteSwitch.Agent.exe.
+
+.DESCRIPTION
+  - Copies RemoteSwitch.Agent.exe to "C:\Program Files\RemoteSwitch".
+  - Creates %ProgramData%\RemoteSwitch\agent.json with a new random token (kept if it already exists),
+    readable only by SYSTEM and Administrators.
+  - Registers a scheduled task that runs the agent as SYSTEM at startup and restarts it if it stops.
+  - Opens TCP port 47800 inbound, only on the Tailscale adapter and only from Tailscale addresses (100.64.0.0/10).
+  - Checks that Remote Desktop is enabled (it does NOT change that setting).
+  - Prints the token once, to paste into RemoteSwitch's Settings on the other PC.
+
+.PARAMETER ShowToken
+  Only print the existing token and exit.
+.PARAMETER NewToken
+  Replace the token with a new one (the client must then be updated).
+#>
+param(
+    [switch]$ShowToken,
+    [switch]$NewToken,
+    [int]$Port = 47800
+)
+$ErrorActionPreference = 'Stop'
+
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) { throw 'Run this script as administrator (right-click PowerShell > Run as administrator).' }
+
+$installDir = Join-Path $env:ProgramFiles 'RemoteSwitch'
+$dataDir    = Join-Path $env:ProgramData 'RemoteSwitch'
+$configPath = Join-Path $dataDir 'agent.json'
+$exeName    = 'RemoteSwitch.Agent.exe'
+$taskName   = 'RemoteSwitch Agent'
+$ruleName   = 'RemoteSwitch Agent (Tailscale only)'
+
+function Write-Token($token) {
+    Write-Host ''
+    Write-Host 'Agent token (paste into RemoteSwitch > Settings > Agent token on the other PC):' -ForegroundColor Cyan
+    Write-Host "  $token" -ForegroundColor Yellow
+    Write-Host 'Keep it private. Re-show it later with: .\install-agent.ps1 -ShowToken'
+}
+
+if ($ShowToken) {
+    if (-not (Test-Path $configPath)) { throw "No config at $configPath. Install first." }
+    Write-Token ((Get-Content $configPath -Raw | ConvertFrom-Json).token)
+    return
+}
+
+# 1) Program files
+$source = Join-Path $PSScriptRoot $exeName
+if (-not (Test-Path $source)) { throw "$exeName not found next to this script ($PSScriptRoot). Run scripts\publish.ps1 first." }
+
+$existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+if ($existing) {
+    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    Get-Process -Name 'RemoteSwitch.Agent' -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Seconds 1
+}
+New-Item -ItemType Directory -Force $installDir | Out-Null
+Copy-Item $source (Join-Path $installDir $exeName) -Force
+Write-Host "Installed $installDir\$exeName"
+
+# 2) Config + token, locked down to SYSTEM and Administrators
+New-Item -ItemType Directory -Force $dataDir | Out-Null
+& icacls $dataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+
+$token = $null
+if ((Test-Path $configPath) -and -not $NewToken) {
+    $token = (Get-Content $configPath -Raw | ConvertFrom-Json).token
+}
+if (-not $token) {
+    $bytes = New-Object byte[] 32
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+[ordered]@{ token = $token; port = $Port } | ConvertTo-Json | Set-Content -Path $configPath -Encoding UTF8
+Write-Host "Config written to $configPath (SYSTEM/Administrators only)"
+
+# 3) Scheduled task: SYSTEM, at startup, restart if it stops
+$action    = New-ScheduledTaskAction -Execute (Join-Path $installDir $exeName) -WorkingDirectory $installDir
+$trigger   = New-ScheduledTaskTrigger -AtStartup
+$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+$settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+    -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
+    -Description 'RemoteSwitch: lets the RemoteSwitch tray app hand the session back to the console before Moonlight streams.' -Force | Out-Null
+Start-ScheduledTask -TaskName $taskName
+Write-Host "Scheduled task '$taskName' registered and started"
+
+# 4) Firewall: only the Tailscale adapter, only Tailscale addresses
+Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+$tsAlias = (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'Tailscale' -or $_.Name -match 'Tailscale' } | Select-Object -First 1).Name
+$fwArgs = @{
+    DisplayName   = $ruleName
+    Direction     = 'Inbound'
+    Action        = 'Allow'
+    Protocol      = 'TCP'
+    LocalPort     = $Port
+    RemoteAddress = '100.64.0.0/10'
+    Program       = (Join-Path $installDir $exeName)
+    Profile       = 'Any'
+}
+if ($tsAlias) { $fwArgs.InterfaceAlias = $tsAlias } else { Write-Warning 'Tailscale adapter not found; the rule is limited to Tailscale addresses only.' }
+New-NetFirewallRule @fwArgs | Out-Null
+Write-Host "Firewall rule '$ruleName' added (TCP $Port from 100.64.0.0/10)"
+
+# 5) Remote Desktop check (no changes)
+$deny = (Get-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -ErrorAction SilentlyContinue).fDenyTSConnections
+if ($deny -ne 0) {
+    Write-Warning 'Remote Desktop is OFF. Turn it on in Settings > System > Remote Desktop, or Work mode cannot connect.'
+} else {
+    Write-Host 'Remote Desktop is enabled.'
+}
+
+# 6) Quick self-check
+Start-Sleep -Seconds 3
+$ts = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -like '100.*' -and $_.InterfaceAlias -eq $tsAlias } | Select-Object -First 1).IPAddress
+if ($ts) {
+    try {
+        $s = Invoke-RestMethod -Uri "http://$($ts):$Port/status" -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 5
+        Write-Host "Agent answers on http://$($ts):$Port (console user: $($s.consoleUser))" -ForegroundColor Green
+    } catch {
+        Write-Warning "Agent did not answer yet on $($ts):$Port. Check $dataDir\logs."
+    }
+}
+
+Write-Token $token

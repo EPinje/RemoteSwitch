@@ -1,0 +1,40 @@
+using System.Text.Json;
+using RemoteSwitch.Shared;
+
+namespace RemoteSwitch.Agent;
+
+/// <summary>Agent settings, stored in %ProgramData%\RemoteSwitch\agent.json (written by install-agent.ps1).</summary>
+public sealed class AgentConfig
+{
+    public string Token { get; set; } = "";
+    public int Port { get; set; } = Protocol.DefaultPort;
+
+    public static string DefaultDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RemoteSwitch");
+
+    public static AgentConfig Load(string path)
+    {
+        if (!File.Exists(path))
+            throw new FileNotFoundException($"Config not found: {path}. Run install-agent.ps1 first.", path);
+
+        var cfg = JsonSerializer.Deserialize<AgentConfig>(File.ReadAllText(path), Protocol.Json)
+                  ?? throw new InvalidDataException($"Config is empty: {path}");
+
+        if (string.IsNullOrWhiteSpace(cfg.Token) || cfg.Token.Length < 32)
+            throw new InvalidDataException($"Config has no valid token: {path}");
+
+        return cfg;
+    }
+
+    /// <summary>Dev mode only: load or create a config next to the working directory.</summary>
+    public static AgentConfig LoadOrCreateDev(string path, out bool created)
+    {
+        created = false;
+        if (File.Exists(path)) return Load(path);
+
+        var cfg = new AgentConfig { Token = Protocol.NewToken() };
+        File.WriteAllText(path, JsonSerializer.Serialize(cfg, Protocol.Json));
+        created = true;
+        return cfg;
+    }
+}
