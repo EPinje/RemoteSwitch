@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
   Builds release versions of both parts into .\publish\.
-    publish\agent\RemoteSwitch.Agent.exe   self-contained single file for the home PC (no .NET needed there)
-    publish\client\RemoteSwitch.exe        tray app for the remote PC (uses the installed .NET 10 Desktop runtime)
+    publish\agent\RemoteSwitch.Agent.exe   self-contained single file for the host PC (no .NET needed there)
+    publish\client\RemoteSwitch.exe        tray app for the PC you connect from (uses the installed .NET 10 Desktop runtime)
 #>
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -21,5 +21,5 @@ if ($LASTEXITCODE -ne 0) { throw 'Client publish failed' }
 Copy-Item (Join-Path $PSScriptRoot 'install-agent.ps1'), (Join-Path $PSScriptRoot 'uninstall-agent.ps1') (Join-Path $out 'agent') -Force
 
 Write-Host ''
-Write-Host "Done. Copy '$out\agent' to the home PC and run install-agent.ps1 there as administrator."
+Write-Host "Done. Copy '$out\agent' to the host PC and run install-agent.ps1 there as administrator."
 Write-Host "Run '$out\client\RemoteSwitch.exe' on this PC."

@@ -110,7 +110,7 @@ public sealed class ClipboardHost : IDisposable
     private void StartCompanion(int session)
     {
         if (!WTSQueryUserToken(session, out var userToken))
-            throw new InvalidOperationException("Nobody is signed in on the home PC's screen.");
+            throw new InvalidOperationException("Nobody is signed in on the host PC's screen.");
 
         using var userTokenHandle = new SafeAccessTokenHandle(userToken);
         if (!DuplicateTokenEx(userToken, MAXIMUM_ALLOWED, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out var primary))

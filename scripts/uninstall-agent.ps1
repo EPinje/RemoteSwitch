@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Removes the RemoteSwitch agent from the HOME PC. Run as administrator.
+  Removes the RemoteSwitch agent from the HOST PC. Run as administrator.
 .PARAMETER RemoveData
   Also delete %ProgramData%\RemoteSwitch (token and logs).
 #>

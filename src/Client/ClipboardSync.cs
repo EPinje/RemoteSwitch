@@ -5,9 +5,9 @@ using RemoteSwitch.Shared;
 namespace RemoteSwitch.Client;
 
 /// <summary>
-/// Syncs clipboard text both ways with the home PC while Moonlight is running.
-/// This PC -> home: reacts to clipboard changes (AddClipboardFormatListener).
-/// Home -> this PC: polls the home clipboard's sequence number every second.
+/// Syncs clipboard text both ways with the host PC while Moonlight is running.
+/// This PC -> host: reacts to clipboard changes (AddClipboardFormatListener).
+/// Host -> this PC: polls the host clipboard's sequence number every second.
 /// Runs on the UI thread (timers + message window), so clipboard calls are on an STA thread.
 /// </summary>
 public sealed class ClipboardSync : NativeWindow, IDisposable
@@ -22,11 +22,11 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
 
     private AgentClient? _agent;
     private bool _active;
-    private long _homeSeq = -1;
+    private long _hostSeq = -1;
     private string? _lastText;   // last text sent or received; used to skip echoes
     private bool _warned;        // one pop-up per streaming session
     private string? _lastLogged; // avoid writing the same message to the log every second
-    private bool _paused;        // home PC can't share its clipboard right now (nobody signed in on its screen)
+    private bool _paused;        // host PC can't share its clipboard right now (nobody signed in on its screen)
 
     public ClipboardSync(ClientConfig cfg, Action<string, ToolTipIcon> notify)
     {
@@ -36,7 +36,7 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         AddClipboardFormatListener(Handle);
 
         _watchMoonlight.Tick += (_, _) => UpdateActive();
-        _poll.Tick += async (_, _) => await PollHomeAsync();
+        _poll.Tick += async (_, _) => await PollHostAsync();
         _watchMoonlight.Start();
         UpdateActive();
     }
@@ -51,26 +51,26 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         UpdateActive();
     }
 
-    /// <summary>Manual: send this PC's clipboard text to the home PC.</summary>
+    /// <summary>Manual: send this PC's clipboard text to the host PC.</summary>
     public async Task<string> SendNowAsync()
     {
         var text = ReadLocal() ?? throw new SwitchException("The clipboard here has no text.");
         await PushAsync(text, force: true);
-        return $"Sent {text.Length} characters to the home PC's clipboard.";
+        return $"Sent {text.Length} characters to the host PC's clipboard.";
     }
 
-    /// <summary>Manual: copy the home PC's clipboard text to this PC.</summary>
+    /// <summary>Manual: copy the host PC's clipboard text to this PC.</summary>
     public async Task<string> GetNowAsync()
     {
         await _gate.WaitAsync();
         try
         {
             var dto = await Agent().GetClipboardAsync();
-            _homeSeq = dto.Seq;
-            if (string.IsNullOrEmpty(dto.Text)) throw new SwitchException("The home PC's clipboard has no text.");
+            _hostSeq = dto.Seq;
+            if (string.IsNullOrEmpty(dto.Text)) throw new SwitchException("The host PC's clipboard has no text.");
             _lastText = dto.Text;
             WriteLocal(dto.Text);
-            return $"Copied {dto.Text.Length} characters from the home PC.";
+            return $"Copied {dto.Text.Length} characters from the host PC.";
         }
         finally
         {
@@ -86,7 +86,7 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         _active = want;
         if (want)
         {
-            _homeSeq = -1;   // first poll only records the current state; nothing is overwritten at start
+            _hostSeq = -1;   // first poll only records the current state; nothing is overwritten at start
             _warned = false;
             _lastLogged = null;
             _paused = false;
@@ -116,7 +116,7 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         {
             await PushAsync(text, force: false);
         }
-        catch (HomeUnavailableException ex)
+        catch (HostUnavailableException ex)
         {
             Pause(ex.Message);
         }
@@ -136,7 +136,7 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         try
         {
             _lastText = text;
-            _homeSeq = await Agent().SetClipboardAsync(text);
+            _hostSeq = await Agent().SetClipboardAsync(text);
         }
         catch (SwitchException)
         {
@@ -149,7 +149,7 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         }
     }
 
-    private async Task PollHomeAsync()
+    private async Task PollHostAsync()
     {
         if (!_active || !await _gate.WaitAsync(0)) return; // skip a tick while another call runs
         try
@@ -160,23 +160,23 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
             {
                 // Someone signed in again: start from the current state instead of pulling old text.
                 _paused = false;
-                _homeSeq = -1;
-                Log("Clipboard sync resumed (signed in on the home PC)");
+                _hostSeq = -1;
+                Log("Clipboard sync resumed (signed in on the host PC)");
             }
-            if (_homeSeq < 0 || seq == _homeSeq)
+            if (_hostSeq < 0 || seq == _hostSeq)
             {
-                _homeSeq = seq;
+                _hostSeq = seq;
                 return;
             }
 
             var dto = await agent.GetClipboardAsync();
-            _homeSeq = dto.Seq;
+            _hostSeq = dto.Seq;
             if (string.IsNullOrEmpty(dto.Text) || dto.Text == _lastText) return;
 
             _lastText = dto.Text;
             WriteLocal(dto.Text); // triggers WM_CLIPBOARDUPDATE, which is skipped as an echo
         }
-        catch (HomeUnavailableException ex)
+        catch (HostUnavailableException ex)
         {
             Pause(ex.Message);
         }
@@ -191,7 +191,7 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         }
     }
 
-    /// <summary>Expected state (e.g. home PC locked): pause quietly, no pop-up, logged once.</summary>
+    /// <summary>Expected state (e.g. host PC locked): pause quietly, no pop-up, logged once.</summary>
     private void Pause(string reason)
     {
         if (_paused) return;

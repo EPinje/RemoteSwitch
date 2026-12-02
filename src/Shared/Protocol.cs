@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace RemoteSwitch.Shared;
 
-/// <summary>Wire protocol shared by the home agent and the tray client.</summary>
+/// <summary>Wire protocol shared by the host agent and the tray client.</summary>
 public static class Protocol
 {
     /// <summary>Default agent port. Chosen to stay clear of Apollo/Sunshine (47984-48010, web UI 47990).</summary>
@@ -39,7 +39,7 @@ public static class Protocol
     }
 }
 
-/// <summary>One Windows session on the home PC.</summary>
+/// <summary>One Windows session on the host PC.</summary>
 public sealed record SessionInfo(int Id, string Station, string State, string? User);
 
 /// <summary>Answer to GET /status.</summary>
@@ -61,7 +61,7 @@ public sealed record ToConsoleResultDto(bool Moved, bool AlreadyOnConsole, strin
 /// <summary>Answer to POST /lock.</summary>
 public sealed record LockResultDto(bool Locked, string Reason);
 
-/// <summary>Clipboard text with the home PC's clipboard sequence number. Text is null when not text or empty.</summary>
+/// <summary>Clipboard text with the host PC's clipboard sequence number. Text is null when not text or empty.</summary>
 public sealed record ClipboardDto(long Seq, string? Text);
 
 /// <summary>Body of PUT /clipboard.</summary>

@@ -52,7 +52,7 @@ public sealed class Sessions
             // 1) A live Remote Desktop session (you were just using it): move it to the console.
             // 2) A session left disconnected (Remote Desktop closed without signing out) is only reattached
             //    when AllowReattachDisconnected is on. By default it is not: Moonlight then shows the lock screen
-            //    and a normal sign-in is needed, so nobody at the home PC gets an unlocked desktop unasked.
+            //    and a normal sign-in is needed, so nobody at the host PC gets an unlocked desktop unasked.
             var target = ActiveRdp(sessions);
             var disconnected = consoleHasUser ? null
                 : sessions.FirstOrDefault(s => s.State == "Disconnected" && !string.IsNullOrEmpty(s.User));
@@ -112,7 +112,7 @@ public sealed class Sessions
         }
     }
 
-    /// <summary>Locks the home PC's screen by disconnecting the signed-in console session (password/PIN needed to return).</summary>
+    /// <summary>Locks the host PC's screen by disconnecting the signed-in console session (password/PIN needed to return).</summary>
     public async Task<LockResultDto> LockAsync(CancellationToken ct)
     {
         await _moveLock.WaitAsync(ct);
@@ -121,7 +121,7 @@ public sealed class Sessions
             var consoleId = ConsoleSessionId();
             var console = Enumerate().FirstOrDefault(s => s.Id == consoleId);
             if (console is not { State: "Active" } || string.IsNullOrEmpty(console.User))
-                return new LockResultDto(false, "Nobody is signed in on the home PC's screen; it is already locked.");
+                return new LockResultDto(false, "Nobody is signed in on the host PC's screen; it is already locked.");
 
             if (_dryRun)
             {
@@ -137,7 +137,7 @@ public sealed class Sessions
             }
 
             _log.Info($"Locked: disconnected console session {consoleId} ({console.User})");
-            return new LockResultDto(true, $"Home PC locked ({console.User}).");
+            return new LockResultDto(true, $"Host PC locked ({console.User}).");
         }
         finally
         {

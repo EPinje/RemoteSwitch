@@ -3,7 +3,7 @@ using RemoteSwitch.Shared;
 
 namespace RemoteSwitch.Client;
 
-/// <summary>Work mode (Remote Desktop on all monitors) and Play mode (Moonlight), plus the handover between them.</summary>
+/// <summary>Remote Desktop (all monitors) and Moonlight streaming to the host PC, plus the handover between them.</summary>
 public sealed class Switcher
 {
     private readonly ClientConfig _cfg;
@@ -12,11 +12,35 @@ public sealed class Switcher
 
     public Switcher(ClientConfig cfg) => _cfg = cfg;
 
-    /// <summary>When RemoteSwitch itself last closed Moonlight (Work, Play restart, Lock). Auto-lock ignores those.</summary>
+    /// <summary>When RemoteSwitch itself last closed Moonlight (switching, restarting, Lock). Auto-lock ignores those.</summary>
     public DateTime LastSelfMoonlightClose { get; private set; } = DateTime.MinValue;
 
+    /// <summary>The app the last Moonlight stream was started with.</summary>
+    public string? LastMoonlightApp { get; private set; }
+
+    /// <summary>The last stream started at the host's lock screen (nobody signed in yet).</summary>
+    public bool StreamStartedAtSignIn { get; private set; }
+
+    /// <summary>When RemoteSwitch noticed that you signed in during that stream; null until then.</summary>
+    public DateTime? SignedInAt { get; private set; }
+
+    public void MarkSignedIn() => SignedInAt ??= DateTime.UtcNow;
+
+    public void ClearSignIn()
+    {
+        StreamStartedAtSignIn = false;
+        SignedInAt = null;
+    }
+
+    /// <summary>True when someone is signed in on the host's own screen.</summary>
+    public async Task<bool> HostSignedInAsync()
+    {
+        using var agent = new AgentClient(_cfg);
+        return (await agent.GetStatusAsync()).ConsoleHasUser;
+    }
+
     /// <summary>
-    /// Locks the home PC after the user quit Moonlight. Skipped while a switch is in progress.
+    /// Locks the host PC after the user quit Moonlight. Skipped while a switch is in progress.
     /// Returns the result, or null when skipped.
     /// </summary>
     public async Task<LockResultDto?> AutoLockAsync()
@@ -39,7 +63,7 @@ public sealed class Switcher
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "mstsc.exe");
 
     /// <summary>Close Moonlight and open Remote Desktop across all monitors.</summary>
-    public async Task<string> WorkAsync(IProgress<string>? progress = null)
+    public async Task<string> RemoteDesktopAsync(IProgress<string>? progress = null)
     {
         await EnterAsync();
         try
@@ -62,12 +86,12 @@ public sealed class Switcher
                 if (_cfg.RdpUseAllMonitors) psi.ArgumentList.Add("/multimon");
             }
 
-            ClientLog.Write($"Work: launching mstsc {string.Join(' ', psi.ArgumentList)}");
+            ClientLog.Write($"Remote Desktop: launching mstsc {string.Join(' ', psi.ArgumentList)}");
             _rdp = Process.Start(psi) ?? throw new SwitchException("Could not start Remote Desktop (mstsc.exe).");
 
             return _cfg.RdpUseAllMonitors
-                ? "Work mode: Remote Desktop on all monitors."
-                : "Work mode: Remote Desktop.";
+                ? "Remote Desktop on all monitors."
+                : "Remote Desktop started.";
         }
         finally
         {
@@ -75,8 +99,8 @@ public sealed class Switcher
         }
     }
 
-    /// <summary>Hand the home session back to its own screen, then stream it with Moonlight.</summary>
-    public async Task<string> PlayAsync(string? app = null, IProgress<string>? progress = null)
+    /// <summary>Hand the host session back to its own screen, then stream it with Moonlight.</summary>
+    public async Task<string> MoonlightAsync(string? app = null, IProgress<string>? progress = null)
     {
         app = string.IsNullOrWhiteSpace(app) ? _cfg.DefaultPlayApp : app.Trim();
 
@@ -89,9 +113,9 @@ public sealed class Switcher
             using var agent = new AgentClient(_cfg);
             var before = await agent.GetStatusAsync();
 
-            progress?.Report("Handing the home session back to its screen…");
+            progress?.Report("Handing the host session back to its screen…");
             var result = await agent.ToConsoleAsync();
-            ClientLog.Write($"Play: to-console -> moved={result.Moved} already={result.AlreadyOnConsole} ({result.Reason})");
+            ClientLog.Write($"Moonlight: to-console -> moved={result.Moved} already={result.AlreadyOnConsole} ({result.Reason})");
 
             if (result.Moved)
             {
@@ -107,9 +131,12 @@ public sealed class Switcher
 
             await CloseMoonlightAsync();
             LaunchMoonlight(app);
+            LastMoonlightApp = app;
+            StreamStartedAtSignIn = result.NeedsSignIn;
+            SignedInAt = null;
             return result.NeedsSignIn
-                ? $"Play mode: streaming \"{app}\". Sign in on the lock screen in Moonlight."
-                : $"Play mode: streaming \"{app}\" with Moonlight.";
+                ? $"Moonlight: streaming \"{app}\". Sign in on the lock screen."
+                : $"Moonlight: streaming \"{app}\".";
         }
         finally
         {
@@ -117,8 +144,8 @@ public sealed class Switcher
         }
     }
 
-    /// <summary>Close Moonlight and lock the home PC's screen.</summary>
-    public async Task<string> LockHomeAsync()
+    /// <summary>Close Moonlight and lock the host PC's screen.</summary>
+    public async Task<string> LockHostAsync()
     {
         await EnterAsync();
         try
@@ -135,7 +162,7 @@ public sealed class Switcher
         }
     }
 
-    /// <summary>Open Moonlight's normal window without touching the home session.</summary>
+    /// <summary>Open Moonlight's normal window without touching the host session.</summary>
     public void OpenMoonlight()
     {
         if (!File.Exists(_cfg.MoonlightPath))
@@ -153,7 +180,7 @@ public sealed class Switcher
     {
         var lines = new List<string>
         {
-            $"Home PC: {s.Machine}{(s.DryRun ? "  (agent in DRY-RUN/dev mode)" : "")}",
+            $"Host PC: {s.Machine}{(s.DryRun ? "  (agent in DRY-RUN/dev mode)" : "")}",
             s.ConsoleHasUser
                 ? $"Own screen: signed in ({s.ConsoleUser}), ready for Moonlight"
                 : "Own screen: nobody signed in / locked",
@@ -187,7 +214,7 @@ public sealed class Switcher
                 // the network can blip for a moment while the session moves
             }
         }
-        throw new SwitchException("The home session did not reach its own screen within 15 s.");
+        throw new SwitchException("The host session did not reach its own screen within 15 s.");
     }
 
     private void LaunchMoonlight(string app)
@@ -198,7 +225,7 @@ public sealed class Switcher
         psi.ArgumentList.Add(app);
         foreach (var a in SplitArgs(_cfg.MoonlightExtraArgs)) psi.ArgumentList.Add(a);
 
-        ClientLog.Write($"Play: launching Moonlight stream {_cfg.EffectiveMoonlightHost} \"{app}\" {_cfg.MoonlightExtraArgs}");
+        ClientLog.Write($"Moonlight: launching stream {_cfg.EffectiveMoonlightHost} \"{app}\" {_cfg.MoonlightExtraArgs}");
         Process.Start(psi);
     }
 
@@ -234,7 +261,7 @@ public sealed class Switcher
         return true;
     }
 
-    /// <summary>Closes Remote Desktop windows connected to the home PC (only called after the session was moved).</summary>
+    /// <summary>Closes Remote Desktop windows connected to the host PC (only called after the session was moved).</summary>
     private void CloseRemoteDesktopWindows()
     {
         try

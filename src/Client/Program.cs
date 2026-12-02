@@ -4,10 +4,10 @@ using RemoteSwitch.Client;
 // RemoteSwitch tray app.
 //
 //   RemoteSwitch.exe                    tray mode (single instance)
-//   RemoteSwitch.exe --work             switch to Work mode once and exit
-//   RemoteSwitch.exe --play [app]       switch to Play mode once and exit
-//   RemoteSwitch.exe --lock             close Moonlight, lock the home PC and exit
-//   RemoteSwitch.exe --status           print the home status and exit
+//   RemoteSwitch.exe --rdp              switch to Remote Desktop once and exit   (old name: --work)
+//   RemoteSwitch.exe --moonlight [app]  switch to Moonlight once and exit        (old name: --play)
+//   RemoteSwitch.exe --lock             close Moonlight, lock the host PC and exit
+//   RemoteSwitch.exe --status           print the host status and exit
 //   --config <path>                     use another client.json (testing)
 //
 // The one-shot modes are handy for desktop shortcuts and print to the console when started from one.
@@ -20,7 +20,8 @@ internal static class Program
         var configPath = ArgValue(args, "--config");
         var cfg = ClientConfig.Load(configPath);
 
-        if (Has(args, "--work") || Has(args, "--play") || Has(args, "--status") || Has(args, "--lock"))
+        if (Has(args, "--rdp") || Has(args, "--moonlight") || Has(args, "--work") || Has(args, "--play")
+            || Has(args, "--status") || Has(args, "--lock"))
             return RunOnce(args, cfg);
 
         using var mutex = new Mutex(true, @"Local\RemoteSwitch.Tray", out var first);
@@ -51,12 +52,13 @@ internal static class Program
             string result;
             if (Has(args, "--status"))
                 result = Switcher.Describe(switcher.StatusAsync().GetAwaiter().GetResult());
-            else if (Has(args, "--work"))
-                result = switcher.WorkAsync(progress).GetAwaiter().GetResult();
+            else if (Has(args, "--rdp") || Has(args, "--work"))
+                result = switcher.RemoteDesktopAsync(progress).GetAwaiter().GetResult();
             else if (Has(args, "--lock"))
-                result = switcher.LockHomeAsync().GetAwaiter().GetResult();
+                result = switcher.LockHostAsync().GetAwaiter().GetResult();
             else
-                result = switcher.PlayAsync(ArgValue(args, "--play"), progress).GetAwaiter().GetResult();
+                result = switcher.MoonlightAsync(ArgValue(args, "--moonlight") ?? ArgValue(args, "--play"), progress)
+                    .GetAwaiter().GetResult();
 
             Say(result);
             return 0;

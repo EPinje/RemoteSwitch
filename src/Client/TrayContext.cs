@@ -13,7 +13,11 @@ public sealed class TrayContext : ApplicationContext
     private readonly ClipboardSync _clipboard;
     private readonly System.Windows.Forms.Timer _moonlightWatch = new() { Interval = 2000 };
     private bool _moonlightWasRunning;
+    private bool _checkingSignIn;
     private readonly Icon _icon;
+
+    /// <summary>If the host ends the stream within this time after you signed in, RemoteSwitch reconnects.</summary>
+    private static readonly TimeSpan ReconnectWindow = TimeSpan.FromSeconds(45);
 
     public TrayContext(ClientConfig cfg)
     {
@@ -29,7 +33,7 @@ public sealed class TrayContext : ApplicationContext
             ContextMenuStrip = new ContextMenuStrip(),
         };
         _tray.ContextMenuStrip.Opening += (_, _) => BuildMenu();
-        _tray.DoubleClick += (_, _) => _ = RunAsync(() => _switcher.WorkAsync(Progress()));
+        _tray.DoubleClick += (_, _) => _ = RunAsync(() => _switcher.RemoteDesktopAsync(Progress()));
         _clipboard = new ClipboardSync(cfg, Notify);
         _moonlightWasRunning = MoonlightRunning();
         _moonlightWatch.Tick += async (_, _) => await WatchMoonlightAsync();
@@ -39,21 +43,21 @@ public sealed class TrayContext : ApplicationContext
         if (cfg.Hotkeys)
         {
             _hotkeys = new HotkeyWindow();
-            var w = _hotkeys.RegisterCtrlAlt(Keys.W, () => _ = RunAsync(() => _switcher.WorkAsync(Progress())));
-            var p = _hotkeys.RegisterCtrlAlt(Keys.P, () => _ = RunAsync(() => _switcher.PlayAsync(null, Progress())));
-            var l = _hotkeys.RegisterCtrlAlt(Keys.L, () => _ = RunAsync(_switcher.LockHomeAsync));
-            if (!w || !p || !l)
-                Notify("Some hotkeys are taken by another app (Ctrl+Alt+W / P / L).", ToolTipIcon.Warning);
+            var r = _hotkeys.RegisterCtrlAlt(Keys.R, () => _ = RunAsync(() => _switcher.RemoteDesktopAsync(Progress())));
+            var m = _hotkeys.RegisterCtrlAlt(Keys.M, () => _ = RunAsync(() => _switcher.MoonlightAsync(null, Progress())));
+            var l = _hotkeys.RegisterCtrlAlt(Keys.L, () => _ = RunAsync(_switcher.LockHostAsync));
+            if (!r || !m || !l)
+                Notify("Some hotkeys are taken by another app (Ctrl+Alt+R / M / L).", ToolTipIcon.Warning);
         }
 
         if (!cfg.HasHost || !cfg.HasToken)
         {
-            Notify("Enter the home PC's Tailscale address and the agent token in Settings.", ToolTipIcon.Info);
+            Notify("Enter the host PC's Tailscale address and the agent token in Settings.", ToolTipIcon.Info);
             ShowSettings();
         }
         else
         {
-            Notify("RemoteSwitch is running. Ctrl+Alt+W = Work, Ctrl+Alt+P = Play, Ctrl+Alt+L = Lock home PC.", ToolTipIcon.Info);
+            Notify("RemoteSwitch is running. Ctrl+Alt+R = Remote Desktop, Ctrl+Alt+M = Moonlight, Ctrl+Alt+L = Lock host PC.", ToolTipIcon.Info);
         }
     }
 
@@ -62,37 +66,37 @@ public sealed class TrayContext : ApplicationContext
         var m = _tray.ContextMenuStrip!;
         m.Items.Clear();
 
-        var work = new ToolStripMenuItem("Work — Remote Desktop" + (_cfg.RdpUseAllMonitors ? " (all monitors)" : ""))
+        var rdp = new ToolStripMenuItem("Remote Desktop" + (_cfg.RdpUseAllMonitors ? " (all monitors)" : ""))
         {
-            ShortcutKeyDisplayString = _cfg.Hotkeys ? "Ctrl+Alt+W" : null,
+            ShortcutKeyDisplayString = _cfg.Hotkeys ? "Ctrl+Alt+R" : null,
             Font = new Font(m.Font, FontStyle.Bold),
         };
-        work.Click += (_, _) => _ = RunAsync(() => _switcher.WorkAsync(Progress()));
-        m.Items.Add(work);
+        rdp.Click += (_, _) => _ = RunAsync(() => _switcher.RemoteDesktopAsync(Progress()));
+        m.Items.Add(rdp);
 
-        var play = new ToolStripMenuItem("Play — Moonlight");
+        var moonlight = new ToolStripMenuItem("Moonlight");
         foreach (var app in _cfg.PlayApps)
         {
             var item = new ToolStripMenuItem(app)
             {
-                ShortcutKeyDisplayString = _cfg.Hotkeys && app == _cfg.DefaultPlayApp ? "Ctrl+Alt+P" : null,
+                ShortcutKeyDisplayString = _cfg.Hotkeys && app == _cfg.DefaultPlayApp ? "Ctrl+Alt+M" : null,
             };
             var name = app;
-            item.Click += (_, _) => _ = RunAsync(() => _switcher.PlayAsync(name, Progress()));
-            play.DropDownItems.Add(item);
+            item.Click += (_, _) => _ = RunAsync(() => _switcher.MoonlightAsync(name, Progress()));
+            moonlight.DropDownItems.Add(item);
         }
-        m.Items.Add(play);
+        m.Items.Add(moonlight);
 
         var openMl = new ToolStripMenuItem("Open Moonlight (no handover)");
         openMl.Click += (_, _) => _ = RunAsync(() => { _switcher.OpenMoonlight(); return Task.FromResult("Opened Moonlight."); });
         m.Items.Add(openMl);
 
-        var lockHome = new ToolStripMenuItem("Lock home PC")
+        var lockHost = new ToolStripMenuItem("Lock host PC")
         {
             ShortcutKeyDisplayString = _cfg.Hotkeys ? "Ctrl+Alt+L" : null,
         };
-        lockHome.Click += (_, _) => _ = RunAsync(_switcher.LockHomeAsync);
-        m.Items.Add(lockHome);
+        lockHost.Click += (_, _) => _ = RunAsync(_switcher.LockHostAsync);
+        m.Items.Add(lockHost);
 
         m.Items.Add(new ToolStripSeparator());
 
@@ -110,17 +114,17 @@ public sealed class TrayContext : ApplicationContext
         };
         m.Items.Add(sync);
 
-        var send = new ToolStripMenuItem("Send clipboard to home");
+        var send = new ToolStripMenuItem("Send clipboard to host");
         send.Click += (_, _) => _ = RunAsync(_clipboard.SendNowAsync);
         m.Items.Add(send);
 
-        var get = new ToolStripMenuItem("Get clipboard from home");
+        var get = new ToolStripMenuItem("Get clipboard from host");
         get.Click += (_, _) => _ = RunAsync(_clipboard.GetNowAsync);
         m.Items.Add(get);
 
         m.Items.Add(new ToolStripSeparator());
 
-        var status = new ToolStripMenuItem("Home status…");
+        var status = new ToolStripMenuItem("Host status…");
         status.Click += async (_, _) => await ShowStatusAsync();
         m.Items.Add(status);
 
@@ -142,16 +146,43 @@ public sealed class TrayContext : ApplicationContext
         m.Items.Add(exit);
     }
 
-    /// <summary>Locks the home PC when the user quits Moonlight (not when RemoteSwitch closed it to switch).</summary>
+    /// <summary>
+    /// Runs every 2 s. When Moonlight closes:
+    /// - right after you signed in on the host's lock screen, the host ended the stream: reconnect once;
+    /// - otherwise, if you quit Moonlight yourself: lock the host PC (when that setting is on).
+    /// </summary>
     private async Task WatchMoonlightAsync()
     {
         var running = MoonlightRunning();
         var justClosed = _moonlightWasRunning && !running;
         _moonlightWasRunning = running;
 
-        if (!justClosed || !_cfg.LockWhenMoonlightCloses || !_cfg.HasToken) return;
+        // A stream that started at the lock screen: notice the moment you sign in.
+        if (running && _switcher.StreamStartedAtSignIn && _switcher.SignedInAt is null)
+            await CheckSignInAsync();
 
-        // Grace period: a switch (from this app or a --play shortcut) restarts Moonlight within seconds.
+        if (!justClosed) return;
+
+        if (_switcher.StreamStartedAtSignIn)
+        {
+            if (_switcher.SignedInAt is null) await CheckSignInAsync(); // the stream may end in the same second
+            var signedInAt = _switcher.SignedInAt;
+            _switcher.ClearSignIn();
+
+            if (signedInAt is { } t && DateTime.UtcNow - t < ReconnectWindow)
+            {
+                ClientLog.Write($"Moonlight closed {(DateTime.UtcNow - t).TotalSeconds:0}s after sign-in: reconnecting");
+                Notify("The host ended the stream after you signed in. Reconnecting…", ToolTipIcon.Info);
+                await Task.Delay(TimeSpan.FromSeconds(2));
+                if (!MoonlightRunning())
+                    await RunAsync(() => _switcher.MoonlightAsync(_switcher.LastMoonlightApp, Progress()));
+                return;
+            }
+        }
+
+        if (!_cfg.LockWhenMoonlightCloses || !_cfg.HasToken) return;
+
+        // Grace period: a switch (from this app or a --moonlight shortcut) restarts Moonlight within seconds.
         await Task.Delay(TimeSpan.FromSeconds(5));
         if (MoonlightRunning()) return;
         if (DateTime.UtcNow - _switcher.LastSelfMoonlightClose < TimeSpan.FromSeconds(20)) return;
@@ -159,12 +190,34 @@ public sealed class TrayContext : ApplicationContext
         try
         {
             var r = await _switcher.AutoLockAsync();
-            if (r is { Locked: true }) Notify("Moonlight closed: home PC locked.", ToolTipIcon.Info);
+            if (r is { Locked: true }) Notify("Moonlight closed: host PC locked.", ToolTipIcon.Info);
         }
         catch (SwitchException ex)
         {
             ClientLog.Write("Auto-lock failed: " + ex.Message);
-            Notify("Moonlight closed, but the home PC could not be locked: " + ex.Message, ToolTipIcon.Warning);
+            Notify("Moonlight closed, but the host PC could not be locked: " + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private async Task CheckSignInAsync()
+    {
+        if (_checkingSignIn) return;
+        _checkingSignIn = true;
+        try
+        {
+            if (await _switcher.HostSignedInAsync())
+            {
+                _switcher.MarkSignedIn();
+                ClientLog.Write("Signed in on the host during the stream");
+            }
+        }
+        catch (SwitchException)
+        {
+            // host briefly unreachable while the session changes; try again next tick
+        }
+        finally
+        {
+            _checkingSignIn = false;
         }
     }
 
@@ -202,11 +255,11 @@ public sealed class TrayContext : ApplicationContext
         try
         {
             var s = await _switcher.StatusAsync();
-            MessageBox.Show(Switcher.Describe(s), "RemoteSwitch — home status", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(Switcher.Describe(s), "RemoteSwitch — host status", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (SwitchException ex)
         {
-            MessageBox.Show(ex.Message, "RemoteSwitch — home status", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(ex.Message, "RemoteSwitch — host status", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 

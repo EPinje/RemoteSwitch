@@ -1,36 +1,40 @@
 # RemoteSwitch
 
-RemoteSwitch is a small Windows tray app that controls your home PC over Tailscale with two modes, switched with one hotkey:
+> Designed and built together by [@EPinje](https://github.com/EPinje) and Claude (Anthropic).
 
-- **Work:** Windows Remote Desktop across all your monitors.
-- **Play:** game streaming with Moonlight and Apollo.
+RemoteSwitch is a small Windows tray app for working on another PC over Tailscale, the **host PC**. It switches between two ways of connecting, each with one hotkey:
 
-It also syncs clipboard text while you stream, and can lock the home PC when you're done.
+- **Remote Desktop:** Windows Remote Desktop across all your monitors. Best for work.
+- **Moonlight:** game streaming with Moonlight and Apollo. Best for games, video and 3D.
+
+It also syncs clipboard text while you stream, and locks the host PC when you're done.
+
+The host PC can be any Windows PC you have access to: a gaming PC at home, a workstation in the office, or a PC somewhere else. **This PC** is the one you sit at, running the tray app.
 
 ```
- this PC (tray app)                               home PC
- ──────────────────                               ───────
- Work ─► mstsc /v: /multimon ───────────────────► Remote Desktop :3389
- Play ─► POST /to-console ──┐                     
- Lock ─► POST /lock ────────┼── Tailscale ──────► RemoteSwitch agent :47800 (SYSTEM)
- Clipboard ◄─► /clipboard ──┘                       └─ clipboard companion (in your session)
- Play ─► Moonlight stream ──────────────────────► Apollo :47984-48010
+ this PC (tray app)                                  host PC
+ ──────────────────                                  ───────
+ Remote Desktop ─► mstsc /v: /multimon ────────────► Remote Desktop :3389
+ Moonlight ──────► POST /to-console ─┐
+ Lock ───────────► POST /lock ───────┼─ Tailscale ─► RemoteSwitch agent :47800 (SYSTEM)
+ Clipboard ◄─────► /clipboard ───────┘                └─ clipboard companion (in your session)
+ Moonlight ──────► Moonlight stream ───────────────► Apollo :47984-48010
 ```
 
-**Why the agent is needed:** while you're connected with Remote Desktop, your Windows session belongs to that connection, and the home PC's own screen shows the lock screen. Moonlight streams the home PC's own screen, so it would show that lock screen. The agent moves your live Remote Desktop session back to the screen first, so Play opens straight on your desktop. The agent also provides the lock action and clipboard access, both described below.
+**Why the agent is needed:** while you're connected with Remote Desktop, your Windows session belongs to that connection, and the host PC's own screen shows the lock screen. Moonlight streams the host PC's own screen, so it would show that lock screen. The agent moves your live Remote Desktop session back to the screen first, so Moonlight opens straight on your desktop. The agent also provides the lock action and clipboard access, both described below.
 
 ## Parts
 
 | Part | Runs on | What it does |
 |---|---|---|
-| `src/Client` → `RemoteSwitch.exe` | this PC | Tray app: Work, Play, Lock, clipboard sync, status and settings |
-| `src/Agent` → `RemoteSwitch.Agent.exe` | home PC | Small HTTP service on the Tailscale address, port 47800. It runs as SYSTEM and starts a clipboard companion inside your session when needed |
+| `src/Client` → `RemoteSwitch.exe` | this PC | Tray app: Remote Desktop, Moonlight, Lock, clipboard sync, status and settings |
+| `src/Agent` → `RemoteSwitch.Agent.exe` | host PC | Small HTTP service on the Tailscale address, port 47800. It runs as SYSTEM and starts a clipboard companion inside your session when needed |
 | `src/Shared` | both | Protocol types |
 | `scripts/` | | `publish.ps1`, `install-agent.ps1`, `uninstall-agent.ps1` |
 
 ## Requirements
 - Tailscale on both PCs, signed in to the same account.
-- **Home PC:**
+- **Host PC:**
   - Windows Pro or higher, with Remote Desktop turned on (Settings → System → Remote Desktop)
   - Apollo installed as a service, with this PC paired in Moonlight and allowed to **Launch apps** in Apollo's client permissions
 - **This PC:** Moonlight and the .NET 10 Desktop Runtime.
@@ -42,10 +46,10 @@ Either download both zips from the latest GitHub release, or build them yourself
 ```powershell
 .\scripts\publish.ps1
 ```
-That creates `publish\agent`, which is self-contained and needs no .NET on the home PC, and `publish\client`.
+That creates `publish\agent`, which is self-contained and needs no .NET on the host PC, and `publish\client`.
 
-### 2. Home PC
-Copy the agent folder to the home PC. Then run this in an **administrator** PowerShell inside that folder:
+### 2. Host PC
+Copy the agent folder to the host PC. Then run this in an **administrator** PowerShell inside that folder:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install-agent.ps1
 ```
@@ -59,28 +63,28 @@ The script:
 
 Show the token again later with `.\install-agent.ps1 -ShowToken`.
 
-**Optional, `-AllowReattach`:** see [Play](#play) for what this changes. It's off by default.
+**Optional, `-AllowReattach`:** see [Moonlight](#moonlight) for what this changes. It's off by default.
 
 ### 3. This PC
 1. Run `RemoteSwitch.exe`. Settings opens the first time.
-2. Enter the home PC's **Tailscale address** (run `tailscale ip -4` on the home PC, or see the Tailscale admin console → Machines).
+2. Enter the host PC's **Tailscale address** (run `tailscale ip -4` on the host PC, or see the Tailscale admin console → Machines).
 3. Paste the token, click **Test connection**, then **Save**.
-4. Set **Remote Desktop user** to your home login, e.g. `MicrosoftAccount\you@example.com`.
+4. Set **Remote Desktop user** to your sign-in on the host PC, e.g. `MicrosoftAccount\you@example.com`.
 5. To start RemoteSwitch with Windows, put a shortcut to it in `shell:startup`.
 
 ## Use
 
 | Action | Hotkey | What happens |
 |---|---|---|
-| **Work** | Ctrl+Alt+W, or double-click the tray icon | Closes Moonlight and starts Remote Desktop directly on all monitors |
-| **Play** | Ctrl+Alt+P (default app), or tray → Play → app | Brings your session back to the home PC's own screen if needed, closes Remote Desktop and starts Moonlight in the chosen app |
-| **Lock home PC** | Ctrl+Alt+L | Closes Moonlight and locks the home PC's screen |
-| Home status… | | Shows who is signed in on the home screen, whether Remote Desktop is active, and whether Apollo runs |
+| **Remote Desktop** | Ctrl+Alt+R, or double-click the tray icon | Closes Moonlight and starts Remote Desktop directly on all monitors |
+| **Moonlight** | Ctrl+Alt+M (default app), or tray → Moonlight → app | Brings your session back to the host PC's own screen if needed, closes Remote Desktop and starts Moonlight in the chosen app |
+| **Lock host PC** | Ctrl+Alt+L | Closes Moonlight and locks the host PC's screen |
+| Host status… | | Shows who is signed in on the host PC's screen, whether Remote Desktop is active, and whether Apollo runs |
 
-**One-shot commands** (for shortcuts): `RemoteSwitch.exe --work`, `--play "Virtual Display"`, `--lock` and `--status`.
+**One-shot commands** (for shortcuts): `RemoteSwitch.exe --rdp`, `--moonlight "Virtual Display"`, `--lock` and `--status`. The older names `--work` and `--play` still work.
 
-### Work
-Work starts Remote Desktop with `mstsc /v:<address> /multimon`, not from a `.rdp` file, so Windows doesn't show its "Unknown publisher" security warning. Windows shows that warning every time an unsigned `.rdp` file is opened, and resets the clipboard checkbox each time.
+### Remote Desktop
+RemoteSwitch starts Remote Desktop with `mstsc /v:<address> /multimon`, not from a `.rdp` file, so Windows doesn't show its "Unknown publisher" security warning. Windows shows that warning every time an unsigned `.rdp` file is opened, and resets the clipboard checkbox each time.
 
 Before connecting, RemoteSwitch:
 - writes your clipboard and monitor choices into your own `Documents\Default.rdp`, keeping its other settings
@@ -88,48 +92,56 @@ Before connecting, RemoteSwitch:
 
 You then only enter your password.
 
-### Play
-- **Right after a live Remote Desktop session:** Play moves that session to the home PC's own screen, so Moonlight opens on your desktop without signing in.
-- **After a session that was left disconnected** (you closed Remote Desktop without signing out), Play does **not** unlock it by default. Moonlight shows the lock screen, and you sign in with your PIN or password, as at the PC. This stops a session from hours ago from suddenly appearing unlocked on the home screen.
+### Moonlight
+- **Right after a live Remote Desktop session:** RemoteSwitch moves that session to the host PC's own screen, so Moonlight opens on your desktop without signing in.
+- **After a session that was left disconnected** (you closed Remote Desktop without signing out), RemoteSwitch does **not** unlock it by default. Moonlight shows the lock screen, and you sign in with your PIN or password, as at the PC. This stops a session from hours ago from suddenly appearing unlocked on the host PC's screen.
 
-  To let Play unlock such a session too, install the agent with `-AllowReattach`.
-- **With Moonlight only** (no Remote Desktop before), Play just starts Moonlight.
+  To let RemoteSwitch unlock such a session too, install the agent with `-AllowReattach`.
+- **With Moonlight only** (no Remote Desktop before), RemoteSwitch just starts Moonlight.
 
-### Lock home PC
-Lock disconnects your session from the home PC's own screen. Windows then shows the lock screen, and getting back in needs your password or PIN, either at the PC or through Moonlight.
+**Reconnect after signing in:** when you sign in on the lock screen through Moonlight, the host PC may end the stream a few seconds later as your session takes over the screen. If that happens within 45 seconds of signing in, RemoteSwitch starts the stream again by itself (once), and you land on your desktop.
 
-**Automatic lock:** when you quit Moonlight yourself, RemoteSwitch locks the home PC automatically, and a short notice confirms it. This is on by default; turn it off with **Lock the home PC when I quit Moonlight** in Settings. It doesn't lock when RemoteSwitch closes Moonlight itself to switch: Work mode hands the session to Remote Desktop, and Play restarts Moonlight. Ctrl+Alt+L locks at any time.
+### Lock host PC
+Lock disconnects your session from the host PC's own screen. Windows then shows the lock screen, and getting back in needs your password or PIN, either at the PC or through Moonlight.
+
+**Automatic lock:** when you quit Moonlight yourself, RemoteSwitch locks the host PC automatically, and a short notice confirms it. This is on by default; turn it off with **Lock the host PC when I quit Moonlight** in Settings. RemoteSwitch doesn't lock:
+- when it closes Moonlight itself to switch to Remote Desktop, or to restart Moonlight
+- when it reconnects after you signed in (see above)
+
+Ctrl+Alt+L locks at any time.
 
 ### Clipboard sync
 While Moonlight is running and **Clipboard sync while streaming** is checked in the tray menu (on by default), copied **text** syncs both ways within about a second:
-- This PC → home: sent as soon as you copy.
-- Home → this PC: the home clipboard is checked every second.
+- This PC → host PC: sent as soon as you copy.
+- Host PC → this PC: the host PC's clipboard is checked every second.
 
-Only text is synced, up to 1 million characters. Images and files aren't. While nobody is signed in on the home PC's screen (it's locked, or your session is in Remote Desktop), there's no clipboard to sync with. Sync then pauses quietly and continues once you're signed in again. The tray menu's **Send clipboard to home** and **Get clipboard from home** work at any time, also without Moonlight. Inside Remote Desktop, Windows' own clipboard sharing is used instead.
+Only text is synced, up to 1 million characters. Images and files aren't. While nobody is signed in on the host PC's screen (it's locked, or your session is in Remote Desktop), there's no clipboard to sync with. Sync then pauses quietly and continues once you're signed in again.
+
+The tray menu's **Send clipboard to host** and **Get clipboard from host** work at any time, also without Moonlight. Inside Remote Desktop, Windows' own clipboard sharing is used instead.
 
 ## Settings
 Settings are stored in `%APPDATA%\RemoteSwitch\client.json`. The token is encrypted with Windows DPAPI for your user.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Home Tailscale address | empty: entered on first start | The home PC's Tailscale IP (`100.x.y.z`), used for the agent and Remote Desktop |
+| Host Tailscale address | empty: entered on first start | The host PC's Tailscale IP (`100.x.y.z`), used for the agent and Remote Desktop |
 | Agent port | `47800` | Must match the agent |
 | Agent token | | From `install-agent.ps1` |
-| Moonlight host | empty | Host name, UUID or IP as Moonlight knows it. Empty means the home Tailscale address |
+| Moonlight host | empty | Host name, UUID or IP as Moonlight knows it. Empty means the host Tailscale address |
 | Moonlight.exe | Program Files path | Where Moonlight is installed |
-| Play apps / default app | Desktop, Virtual Display, Steam Big Picture | Apps listed under Play; the default is used by Ctrl+Alt+P |
+| Moonlight apps / default app | Desktop, Virtual Display, Steam Big Picture | Apps listed under Moonlight in the tray menu; the default is used by Ctrl+Alt+M |
 | Extra Moonlight options | `--no-absolute-mouse` | Any `Moonlight.exe stream` options (see `Moonlight.exe stream --help`) |
 | Remote Desktop user | | E.g. `MicrosoftAccount\you@example.com`. RemoteSwitch never stores your Windows password |
 | Use all my monitors | on | Remote Desktop on all monitors |
 | Share clipboard | on | Windows' own clipboard sharing inside Remote Desktop |
-| Open Work mode from an .rdp file | off | The old way; shows Windows' publisher warning every time |
-| Clipboard sync while streaming | on | Text sync with the home PC while Moonlight runs |
-| Lock the home PC when I quit Moonlight | on | Locks the home PC when you close Moonlight yourself |
-| Hotkeys | on | Ctrl+Alt+W / P / L (restart the app to apply) |
+| Open Remote Desktop from an .rdp file | off | The old way; shows Windows' publisher warning every time |
+| Clipboard sync while streaming | on | Text sync with the host PC while Moonlight runs |
+| Lock the host PC when I quit Moonlight | on | Locks the host PC when you close Moonlight yourself |
+| Hotkeys | on | Ctrl+Alt+R / M / L (restart the app to apply) |
 
 ## Security
 - **Network:**
-  - The agent binds only to the home PC's Tailscale address and refuses non-Tailscale peers.
+  - The agent binds only to the host PC's Tailscale address and refuses non-Tailscale peers.
   - The firewall rule only allows `100.64.0.0/10` on the Tailscale adapter.
   - All traffic is encrypted by Tailscale (WireGuard).
 - **Authentication:**
@@ -140,21 +152,21 @@ Settings are stored in `%APPDATA%\RemoteSwitch\client.json`. The token is encryp
   - move a live Remote Desktop session to the screen
   - lock the screen
   - read and write clipboard text
-- **The session takeover in Play:** the agent runs as SYSTEM, so moving a live Remote Desktop session to the screen needs no password. Disconnected sessions are only reattached with `-AllowReattach`. While you stream, anyone at the home PC can use your desktop. The home PC locks automatically when you quit Moonlight, and Ctrl+Alt+L locks it at any time.
+- **The session takeover for Moonlight:** the agent runs as SYSTEM, so moving a live Remote Desktop session to the screen needs no password. Disconnected sessions are only reattached with `-AllowReattach`. While you stream, anyone at the host PC can use your desktop. The host PC locks automatically when you quit Moonlight, and Ctrl+Alt+L locks it at any time.
 - **Clipboard:**
-  - Copied text travels to and from the home PC while sync is on.
-  - Anyone with the token can read the home PC's clipboard text.
-  - If this is a work PC, your employer's rules may restrict moving work data to personal devices. Turn sync off when you don't need it.
+  - Copied text travels to and from the host PC while sync is on.
+  - Anyone with the token can read the host PC's clipboard text.
+  - If this PC belongs to your employer or school, their rules may restrict moving data to other devices. Turn sync off when you don't need it.
 - **Where the token is stored:**
-  - At home, only Administrators and SYSTEM can read it.
+  - On the host PC, only Administrators and SYSTEM can read it.
   - On this PC, it's encrypted for your Windows user. Administrators of this PC could still get at it.
 - **Tighten it further** with a Tailscale access rule so only this PC can reach the agent (see below).
 
 ### Only this PC may reach the agent (Tailscale policy)
-By default, every device on your Tailscale network can reach port 47800 on the home PC. They still need the token, but with a Tailscale access rule, other devices can't reach the agent at all.
+By default, every device on your Tailscale network can reach port 47800 on the host PC. They still need the token, but with a Tailscale access rule, other devices can't reach the agent at all.
 
 Tailscale rules can only *allow*, never block. So instead of one allow-everything rule, the policy uses two:
-- this PC may reach everything on the home PC
+- this PC may reach everything on the host PC
 - every device may reach every TCP and UDP port **except 47800**
 
 **1. Find the two addresses.** Run `tailscale ip -4` on each PC, or look them up in the Tailscale admin console under Machines.
@@ -164,14 +176,14 @@ Tailscale rules can only *allow*, never block. So instead of one allow-everythin
 ```jsonc
 {
 	"hosts": {
-		"work-pc":      "100.x.x.x",   // the PC running the tray app
-		"home-pc":      "100.y.y.y",   // the PC running the agent
+		"this-pc":      "100.x.x.x",   // the PC running the tray app
+		"host-pc":      "100.y.y.y",   // the PC running the agent
 		"other-device": "100.z.z.z",   // any other device of yours, used only by the tests
 	},
 
 	"grants": [
-		// This PC may reach everything on the home PC, including the agent (TCP 47800).
-		{"src": ["work-pc"], "dst": ["home-pc"], "ip": ["*"]},
+		// This PC may reach everything on the host PC, including the agent (TCP 47800).
+		{"src": ["this-pc"], "dst": ["host-pc"], "ip": ["*"]},
 
 		// Everyone keeps access to all TCP and UDP ports except 47800.
 		{"src": ["*"], "dst": ["*"], "ip": ["1-47799", "47801-65535"]},
@@ -179,8 +191,8 @@ Tailscale rules can only *allow*, never block. So instead of one allow-everythin
 
 	// Checked on every save; a failing test stops the save.
 	"tests": [
-		{"src": "work-pc",      "accept": ["home-pc:47800", "home-pc:47984", "home-pc:3389"]},
-		{"src": "other-device", "accept": ["home-pc:47984", "home-pc:3389"], "deny": ["home-pc:47800"]},
+		{"src": "this-pc",      "accept": ["host-pc:47800", "host-pc:47984", "host-pc:3389"]},
+		{"src": "other-device", "accept": ["host-pc:47984", "host-pc:3389"], "deny": ["host-pc:47800"]},
 	],
 }
 ```
@@ -189,7 +201,7 @@ Notes:
 - **Port ranges without a protocol** (`"1-47799"`) cover both TCP and UDP. That includes Moonlight's UDP video and audio ports (47998–48010).
 - **Don't use `"udp:*"` or `"icmp:*"`** to add the other protocols. With those, the deny test fails, because port 47800 stays reachable.
 - **Side effect:** ordinary ping between devices is no longer allowed, since ping is neither TCP nor UDP. Moonlight, Remote Desktop, RemoteSwitch, Taildrop and Tailscale's own connection checks are not affected.
-- **If this PC's Tailscale address changes** (for example after removing it from Tailscale and adding it again), update `work-pc`. Otherwise the tray app can no longer reach the agent.
+- **If this PC's Tailscale address changes** (for example after removing it from Tailscale and adding it again), update `this-pc`. Otherwise the tray app can no longer reach the agent.
 
 **3. Check it.** From this PC, all three ports should answer:
 ```powershell
@@ -203,19 +215,21 @@ timeout 3 bash -c '</dev/tcp/100.y.y.y/3389'  && echo "3389 OPEN"  || echo "3389
 macOS's own Terminal uses zsh and has no `timeout` command. There, use `nc -vz -G 3 100.y.y.y 47800` (should fail) and `nc -vz -G 3 100.y.y.y 3389` (should succeed).
 
 ## Troubleshooting
-- **Nothing on the home PC answers, but Tailscale says it's online:** Tailscale's tunnel can go stale, for example after a sign-out at home. Restart Tailscale on the home PC (tray icon → Exit, then start it again), or restart the PC. Turning on **Run unattended** in Tailscale at home keeps it running across sign-outs.
+- **Nothing on the host PC answers, but Tailscale says it's online:** Tailscale's tunnel can go stale, for example after a sign-out on the host PC. Restart Tailscale on the host PC (tray icon → Exit, then start it again), or restart the PC. Turning on **Run unattended** in Tailscale on the host PC keeps it running across sign-outs.
 - **Remote Desktop rejects your password:**
   - Use the username `MicrosoftAccount\you@example.com` (not this PC's username).
-  - Sign in once at the home PC with the password, not the PIN.
+  - Sign in once at the host PC with the password, not the PIN.
   - Make sure the Microsoft account isn't set to passwordless.
-- **Remote Desktop asks for the password every time:** Windows often doesn't use saved passwords for home PCs that aren't in a company domain. That's a Windows policy on this PC, not RemoteSwitch.
-- **Moonlight: "Host returned error: Permission denied (Error 403)":** in Apollo's web UI (`https://localhost:47990` on the home PC) → Clients, allow **Launch apps** for this PC.
-- **Moonlight stops working after you sign out at home:** Apollo must run as a Windows service (`ApolloService`), not as a program in your session.
-- **Clipboard sync says the home agent is an older version:** update the agent (see [Upgrading](#upgrading)).
+- **Remote Desktop asks for the password every time:** Windows often doesn't use saved passwords for PCs that aren't in a company domain. That's a Windows policy on this PC, not RemoteSwitch.
+- **Moonlight: "Host returned error: Permission denied (Error 403)":** in Apollo's web UI (`https://localhost:47990` on the host PC) → Clients, allow **Launch apps** for this PC.
+- **Moonlight stops working after you sign out on the host PC:** Apollo must run as a Windows service (`ApolloService`), not as a program in your session.
+- **The stream ends right after you sign in through Moonlight:** RemoteSwitch reconnects by itself (see [Moonlight](#moonlight)). If you start Moonlight without RemoteSwitch, start it again after signing in.
+- **A message flashes too quickly to read:** record the screen with **Win+Shift+R** (Snipping Tool) and step through the video. Inside the stream, **Win+N** shows the host PC's recent notifications.
+- **Clipboard sync says the host agent is an older version:** update the agent (see [Upgrading](#upgrading)).
 
 ## Logs
 - This PC: `%APPDATA%\RemoteSwitch\client.log` (tray → **Open log**)
-- Home PC: `%ProgramData%\RemoteSwitch\logs\agent-YYYYMMDD.log`
+- Host PC: `%ProgramData%\RemoteSwitch\logs\agent-YYYYMMDD.log`
 
 ## Testing locally
 ```powershell
@@ -224,11 +238,11 @@ dotnet run --project src\Agent -- --dev
 This binds 127.0.0.1:47800 and creates `agent.dev.json` with a token. It never moves or locks sessions (dry run) and uses this PC's own clipboard. Point a test `client.json` at `127.0.0.1`, set `$env:REMOTESWITCH_TOKEN` to the dev token, and run `RemoteSwitch.exe --config <test.json> --status`.
 
 ## Upgrading
-- **Home PC:** download the new agent zip and rerun `install-agent.ps1` as administrator (with `-AllowReattach` again if you use it). It keeps the token, replaces the program and restarts the agent.
+- **Host PC:** download the new agent zip and rerun `install-agent.ps1` as administrator (with `-AllowReattach` again if you use it). It keeps the token, replaces the program and restarts the agent.
 - **This PC:** replace `RemoteSwitch.exe`. Settings are kept.
 
 ## Uninstall
-- **Home PC** (as administrator): `.\uninstall-agent.ps1`. Add `-RemoveData` to also delete the token and logs.
+- **Host PC** (as administrator): `.\uninstall-agent.ps1`. Add `-RemoveData` to also delete the token and logs.
 - **This PC:** delete `RemoteSwitch.exe` and `%APPDATA%\RemoteSwitch`.
 
 ## License

@@ -9,7 +9,7 @@ namespace RemoteSwitch.Client;
 /// <summary>Client settings, stored in %APPDATA%\RemoteSwitch\client.json. The token is DPAPI-protected.</summary>
 public sealed class ClientConfig
 {
-    /// <summary>Home PC's Tailscale address (used for the agent and Remote Desktop). Entered in Settings on first start.</summary>
+    /// <summary>Host PC's Tailscale address (used for the agent and Remote Desktop). Entered in Settings on first start.</summary>
     public string HostAddress { get; set; } = "";
     public int AgentPort { get; set; } = Protocol.DefaultPort;
 
@@ -26,11 +26,11 @@ public sealed class ClientConfig
     [JsonIgnore]
     public bool HasHost => !string.IsNullOrWhiteSpace(HostAddress);
 
-    /// <summary>Throws a readable error when the home address hasn't been entered yet.</summary>
+    /// <summary>Throws a readable error when the host address hasn't been entered yet.</summary>
     public void RequireHost()
     {
         if (!HasHost)
-            throw new SwitchException("Enter the home PC's Tailscale address in Settings first.");
+            throw new SwitchException("Enter the host PC's Tailscale address in Settings first.");
     }
     public string MoonlightPath { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Moonlight Game Streaming", "Moonlight.exe");
@@ -45,7 +45,7 @@ public sealed class ClientConfig
     public string RdpUsername { get; set; } = "";
 
     /// <summary>
-    /// Opens Work mode from a generated .rdp file instead of "mstsc /v:". Off by default: Windows shows an
+    /// Opens Remote Desktop from a generated .rdp file instead of "mstsc /v:". Off by default: Windows shows an
     /// "Unknown publisher" warning every time an unsigned .rdp file is opened.
     /// </summary>
     public bool RdpUseFile { get; set; }
@@ -53,7 +53,7 @@ public sealed class ClientConfig
     /// <summary>Sync clipboard text both ways while Moonlight is running.</summary>
     public bool ClipboardSync { get; set; } = true;
 
-    /// <summary>Lock the home PC when you quit Moonlight (not when RemoteSwitch closes it to switch).</summary>
+    /// <summary>Lock the host PC when you quit Moonlight (not when RemoteSwitch closes it to switch).</summary>
     public bool LockWhenMoonlightCloses { get; set; } = true;
 
     public bool Hotkeys { get; set; } = true;
@@ -165,10 +165,10 @@ public sealed class ClientConfig
         }
     }
 
-    /// <summary>Writes the .rdp file used for Work mode when RdpUseFile is on, and returns its path.</summary>
+    /// <summary>Writes the .rdp file used for Remote Desktop when RdpUseFile is on, and returns its path.</summary>
     public string WriteRdpFile()
     {
-        var path = Path.Combine(Path.GetDirectoryName(FilePath)!, "home.rdp");
+        var path = Path.Combine(Path.GetDirectoryName(FilePath)!, "host.rdp");
         var sb = new StringBuilder();
         sb.AppendLine($"full address:s:{HostAddress}");
         sb.AppendLine($"use multimon:i:{(RdpUseAllMonitors ? 1 : 0)}");

@@ -16,10 +16,10 @@ public sealed class SettingsForm : Form
     private readonly TextBox _rdpUser = new();
     private readonly CheckBox _allMonitors = new() { Text = "Use all my monitors", AutoSize = true };
     private readonly CheckBox _clipboard = new() { Text = "Share clipboard", AutoSize = true };
-    private readonly CheckBox _rdpUseFile = new() { Text = "Open Work mode from an .rdp file (shows Windows' publisher warning each time)", AutoSize = true };
-    private readonly CheckBox _clipboardSync = new() { Text = "Sync clipboard text with the home PC while Moonlight is running", AutoSize = true };
-    private readonly CheckBox _autoLock = new() { Text = "Lock the home PC when I quit Moonlight", AutoSize = true };
-    private readonly CheckBox _hotkeys = new() { Text = "Hotkeys: Ctrl+Alt+W = Work, Ctrl+Alt+P = Play, Ctrl+Alt+L = Lock (restart app to apply)", AutoSize = true };
+    private readonly CheckBox _rdpUseFile = new() { Text = "Open Remote Desktop from an .rdp file (shows Windows' publisher warning each time)", AutoSize = true };
+    private readonly CheckBox _clipboardSync = new() { Text = "Sync clipboard text with the host PC while Moonlight is running", AutoSize = true };
+    private readonly CheckBox _autoLock = new() { Text = "Lock the host PC when I quit Moonlight", AutoSize = true };
+    private readonly CheckBox _hotkeys = new() { Text = "Hotkeys: Ctrl+Alt+R = Remote Desktop, Ctrl+Alt+M = Moonlight, Ctrl+Alt+L = Lock (restart app to apply)", AutoSize = true };
     private readonly Label _testResult = new() { AutoSize = true, MaximumSize = new Size(420, 0) };
 
     public SettingsForm(ClientConfig cfg)
@@ -51,13 +51,13 @@ public sealed class SettingsForm : Form
             grid.SetColumnSpan(c, 2);
         }
 
-        Row("Home Tailscale address", _host);
+        Row("Host Tailscale address", _host);
         Row("Agent port", _port);
         Row("Agent token", _token);
         Row("Moonlight host", _mlHost);
         Row("Moonlight.exe", _mlPath);
-        Row("Play apps (comma-separated)", _apps);
-        Row("Default Play app", _defaultApp);
+        Row("Moonlight apps (comma-separated)", _apps);
+        Row("Default Moonlight app", _defaultApp);
         Row("Extra Moonlight options", _mlArgs);
         Row("Remote Desktop user (optional)", _rdpUser);
         Wide(_allMonitors);
@@ -89,8 +89,8 @@ public sealed class SettingsForm : Form
     private void LoadFromConfig()
     {
         _host.Text = _cfg.HostAddress;
-        _host.PlaceholderText = "e.g. 100.x.y.z (run 'tailscale ip -4' on the home PC)";
-        _mlHost.PlaceholderText = "empty = same as the home address";
+        _host.PlaceholderText = "e.g. 100.x.y.z (run 'tailscale ip -4' on the host PC)";
+        _mlHost.PlaceholderText = "empty = same as the host address";
         _port.Value = _cfg.AgentPort;
         _token.PlaceholderText = _cfg.HasToken ? "(saved — leave empty to keep)" : "paste the token from install-agent.ps1";
         _mlHost.Text = _cfg.MoonlightHost;

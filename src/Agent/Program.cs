@@ -2,7 +2,7 @@ using System.Net;
 using RemoteSwitch.Agent;
 using RemoteSwitch.Shared;
 
-// RemoteSwitch home agent.
+// RemoteSwitch host agent.
 //
 //   RemoteSwitch.Agent.exe                 normal mode: binds to this PC's Tailscale address only,
 //                                          reads %ProgramData%\RemoteSwitch\agent.json, runs tscon for real.

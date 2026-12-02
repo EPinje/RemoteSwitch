@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs the RemoteSwitch agent on the HOME PC. Run as administrator, from the folder that holds RemoteSwitch.Agent.exe.
+  Installs the RemoteSwitch agent on the HOST PC. Run as administrator, from the folder that holds RemoteSwitch.Agent.exe.
 
 .DESCRIPTION
   - Copies RemoteSwitch.Agent.exe to "C:\Program Files\RemoteSwitch".
@@ -16,8 +16,8 @@
 .PARAMETER NewToken
   Replace the token with a new one (the client must then be updated).
 .PARAMETER AllowReattach
-  Let Play also bring a session that was left *disconnected* back to the screen without a password.
-  Off by default: then Play only takes over a live Remote Desktop session, and after a disconnected one
+  Let Moonlight also bring a session that was left *disconnected* back to the screen without a password.
+  Off by default: then Moonlight only takes over a live Remote Desktop session, and after a disconnected one
   you sign in on the lock screen in Moonlight. Each run of this script sets the option again (on only
   when the switch is given).
 #>
@@ -84,7 +84,7 @@ if (-not $token) {
     ConvertTo-Json | Set-Content -Path $configPath -Encoding UTF8
 Write-Host "Config written to $configPath (SYSTEM/Administrators only)"
 if ($AllowReattach) {
-    Write-Warning 'Reattach is ON: Play can unlock a disconnected session on the home screen without a password.'
+    Write-Warning 'Reattach is ON: Moonlight can unlock a disconnected session on the host's screen without a password.'
 } else {
     Write-Host 'Reattach is off: after a disconnected session, sign in on the lock screen in Moonlight.'
 }
@@ -120,7 +120,7 @@ Write-Host "Firewall rule '$ruleName' added (TCP $Port from 100.64.0.0/10)"
 # 5) Remote Desktop check (no changes)
 $deny = (Get-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -ErrorAction SilentlyContinue).fDenyTSConnections
 if ($deny -ne 0) {
-    Write-Warning 'Remote Desktop is OFF. Turn it on in Settings > System > Remote Desktop, or Work mode cannot connect.'
+    Write-Warning 'Remote Desktop is OFF. Turn it on in Settings > System > Remote Desktop, or RemoteSwitch cannot connect with Remote Desktop.'
 } else {
     Write-Host 'Remote Desktop is enabled.'
 }

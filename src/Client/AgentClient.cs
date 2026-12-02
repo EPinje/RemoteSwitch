@@ -7,10 +7,10 @@ namespace RemoteSwitch.Client;
 
 public class SwitchException(string message) : Exception(message);
 
-/// <summary>The home PC can't do this right now (e.g. nobody is signed in on its screen). Not a fault.</summary>
-public sealed class HomeUnavailableException(string message) : SwitchException(message);
+/// <summary>The host PC can't do this right now (e.g. nobody is signed in on its screen). Not a fault.</summary>
+public sealed class HostUnavailableException(string message) : SwitchException(message);
 
-/// <summary>Talks to the home agent over Tailscale.</summary>
+/// <summary>Talks to the host agent over Tailscale.</summary>
 public sealed class AgentClient : IDisposable
 {
     private readonly HttpClient _http;
@@ -52,7 +52,7 @@ public sealed class AgentClient : IDisposable
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            throw new SwitchException($"Home agent not reachable at {_base}. Is the home PC on and Tailscale connected?");
+            throw new SwitchException($"Host agent not reachable at {_base}. Is the host PC on and Tailscale connected?");
         }
 
         using (resp)
@@ -60,29 +60,29 @@ public sealed class AgentClient : IDisposable
             switch (resp.StatusCode)
             {
                 case HttpStatusCode.Unauthorized:
-                    throw new SwitchException("Home agent rejected the token. Check it in Settings.");
+                    throw new SwitchException("Host agent rejected the token. Check it in Settings.");
                 case HttpStatusCode.TooManyRequests:
-                    throw new SwitchException("Too many wrong tokens: the home agent is locked for 5 minutes.");
+                    throw new SwitchException("Too many wrong tokens: the host agent is locked for 5 minutes.");
                 case HttpStatusCode.Forbidden:
-                    throw new SwitchException("Home agent refused this address (only Tailscale peers are allowed).");
+                    throw new SwitchException("Host agent refused this address (only Tailscale peers are allowed).");
                 case HttpStatusCode.RequestEntityTooLarge:
                     throw new SwitchException("Clipboard text is too large (max 1 million characters).");
                 case HttpStatusCode.NotFound:
-                    throw new SwitchException("The home agent is an older version. Update it with install-agent.ps1.");
+                    throw new SwitchException("The host agent is an older version. Update it with install-agent.ps1.");
             }
 
             if (!resp.IsSuccessStatusCode)
             {
                 var detail = ProblemDetail(await resp.Content.ReadAsStringAsync(ct));
                 if (resp.StatusCode == HttpStatusCode.ServiceUnavailable)
-                    throw new HomeUnavailableException(detail ?? "The home PC can't do that right now.");
+                    throw new HostUnavailableException(detail ?? "The host PC can't do that right now.");
                 throw new SwitchException(detail is null
-                    ? $"Home agent error {(int)resp.StatusCode}."
-                    : $"Home PC: {detail}");
+                    ? $"Host agent error {(int)resp.StatusCode}."
+                    : $"Host PC: {detail}");
             }
 
             return await resp.Content.ReadFromJsonAsync<T>(Protocol.Json, ct)
-                   ?? throw new SwitchException("Home agent sent an empty answer.");
+                   ?? throw new SwitchException("Host agent sent an empty answer.");
         }
     }
 
