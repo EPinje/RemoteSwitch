@@ -84,7 +84,7 @@ if (-not $token) {
     ConvertTo-Json | Set-Content -Path $configPath -Encoding UTF8
 Write-Host "Config written to $configPath (SYSTEM/Administrators only)"
 if ($AllowReattach) {
-    Write-Warning 'Reattach is ON: Moonlight can unlock a disconnected session on the host's screen without a password.'
+    Write-Warning 'Reattach is ON: Moonlight can unlock a disconnected session on the host PC screen without a password.'
 } else {
     Write-Host 'Reattach is off: after a disconnected session, sign in on the lock screen in Moonlight.'
 }
