@@ -46,9 +46,9 @@ public sealed class TrayContext : ApplicationContext
                 Notify("Some hotkeys are taken by another app (Ctrl+Alt+W / P / L).", ToolTipIcon.Warning);
         }
 
-        if (!cfg.HasToken)
+        if (!cfg.HasHost || !cfg.HasToken)
         {
-            Notify("Paste the home agent token in Settings to enable Play mode.", ToolTipIcon.Info);
+            Notify("Enter the home PC's Tailscale address and the agent token in Settings.", ToolTipIcon.Info);
             ShowSettings();
         }
         else

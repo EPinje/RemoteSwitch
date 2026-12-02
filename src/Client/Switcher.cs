@@ -44,6 +44,7 @@ public sealed class Switcher
         await EnterAsync();
         try
         {
+            _cfg.RequireHost();
             if (await CloseMoonlightAsync())
                 progress?.Report("Closed Moonlight.");
 
@@ -193,11 +194,11 @@ public sealed class Switcher
     {
         var psi = new ProcessStartInfo(_cfg.MoonlightPath) { UseShellExecute = false };
         psi.ArgumentList.Add("stream");
-        psi.ArgumentList.Add(_cfg.MoonlightHost);
+        psi.ArgumentList.Add(_cfg.EffectiveMoonlightHost);
         psi.ArgumentList.Add(app);
         foreach (var a in SplitArgs(_cfg.MoonlightExtraArgs)) psi.ArgumentList.Add(a);
 
-        ClientLog.Write($"Play: launching Moonlight stream {_cfg.MoonlightHost} \"{app}\" {_cfg.MoonlightExtraArgs}");
+        ClientLog.Write($"Play: launching Moonlight stream {_cfg.EffectiveMoonlightHost} \"{app}\" {_cfg.MoonlightExtraArgs}");
         Process.Start(psi);
     }
 
@@ -249,7 +250,7 @@ public sealed class Switcher
             {
                 try
                 {
-                    if (p.MainWindowTitle.Contains(_cfg.HostAddress, StringComparison.OrdinalIgnoreCase))
+                    if (_cfg.HasHost && p.MainWindowTitle.Contains(_cfg.HostAddress, StringComparison.OrdinalIgnoreCase))
                         p.Kill();
                 }
                 catch (InvalidOperationException) { }

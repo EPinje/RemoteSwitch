@@ -9,12 +9,29 @@ namespace RemoteSwitch.Client;
 /// <summary>Client settings, stored in %APPDATA%\RemoteSwitch\client.json. The token is DPAPI-protected.</summary>
 public sealed class ClientConfig
 {
-    /// <summary>Home PC's Tailscale address (used for the agent and Remote Desktop).</summary>
+    /// <summary>Home PC's Tailscale address (used for the agent and Remote Desktop). Entered in Settings on first start.</summary>
     public string HostAddress { get; set; } = "";
     public int AgentPort { get; set; } = Protocol.DefaultPort;
 
-    /// <summary>Host as Moonlight knows it: name, UUID or IP. The IP avoids trouble with "æ".</summary>
+    /// <summary>
+    /// Host as Moonlight knows it: name, UUID or IP. Empty means the same as HostAddress
+    /// (an IP also avoids trouble with non-ASCII PC names).
+    /// </summary>
     public string MoonlightHost { get; set; } = "";
+
+    [JsonIgnore]
+    public string EffectiveMoonlightHost =>
+        string.IsNullOrWhiteSpace(MoonlightHost) ? HostAddress.Trim() : MoonlightHost.Trim();
+
+    [JsonIgnore]
+    public bool HasHost => !string.IsNullOrWhiteSpace(HostAddress);
+
+    /// <summary>Throws a readable error when the home address hasn't been entered yet.</summary>
+    public void RequireHost()
+    {
+        if (!HasHost)
+            throw new SwitchException("Enter the home PC's Tailscale address in Settings first.");
+    }
     public string MoonlightPath { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Moonlight Game Streaming", "Moonlight.exe");
     public List<string> PlayApps { get; set; } = ["Desktop", "Virtual Display", "Steam Big Picture"];

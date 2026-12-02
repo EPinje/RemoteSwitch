@@ -18,6 +18,7 @@ public sealed class AgentClient : IDisposable
 
     public AgentClient(ClientConfig cfg)
     {
+        cfg.RequireHost();
         var token = cfg.GetToken() ?? throw new SwitchException("No agent token set. Open Settings and paste it.");
         _base = $"http://{cfg.HostAddress}:{cfg.AgentPort}";
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };

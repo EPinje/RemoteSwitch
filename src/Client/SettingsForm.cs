@@ -89,6 +89,8 @@ public sealed class SettingsForm : Form
     private void LoadFromConfig()
     {
         _host.Text = _cfg.HostAddress;
+        _host.PlaceholderText = "e.g. 100.x.y.z (run 'tailscale ip -4' on the home PC)";
+        _mlHost.PlaceholderText = "empty = same as the home address";
         _port.Value = _cfg.AgentPort;
         _token.PlaceholderText = _cfg.HasToken ? "(saved — leave empty to keep)" : "paste the token from install-agent.ps1";
         _mlHost.Text = _cfg.MoonlightHost;

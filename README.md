@@ -63,9 +63,10 @@ Show the token again later with `.\install-agent.ps1 -ShowToken`.
 
 ### 3. This PC
 1. Run `RemoteSwitch.exe`. Settings opens the first time.
-2. Paste the token, click **Test connection**, then **Save**.
-3. Set **Remote Desktop user** to your home login, e.g. `MicrosoftAccount\you@example.com`.
-4. To start RemoteSwitch with Windows, put a shortcut to it in `shell:startup`.
+2. Enter the home PC's **Tailscale address** (run `tailscale ip -4` on the home PC, or see the Tailscale admin console → Machines).
+3. Paste the token, click **Test connection**, then **Save**.
+4. Set **Remote Desktop user** to your home login, e.g. `MicrosoftAccount\you@example.com`.
+5. To start RemoteSwitch with Windows, put a shortcut to it in `shell:startup`.
 
 ## Use
 
@@ -111,10 +112,10 @@ Settings are stored in `%APPDATA%\RemoteSwitch\client.json`. The token is encryp
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Home Tailscale address | empty: entered on first start | The home PC's Tailscale IP, used for the agent and Remote Desktop |
+| Home Tailscale address | empty: entered on first start | The home PC's Tailscale IP (`100.x.y.z`), used for the agent and Remote Desktop |
 | Agent port | `47800` | Must match the agent |
 | Agent token | | From `install-agent.ps1` |
-| Moonlight host | Tailscale IP | Host name, UUID or IP as Moonlight knows it |
+| Moonlight host | empty | Host name, UUID or IP as Moonlight knows it. Empty means the home Tailscale address |
 | Moonlight.exe | Program Files path | Where Moonlight is installed |
 | Play apps / default app | Desktop, Virtual Display, Steam Big Picture | Apps listed under Play; the default is used by Ctrl+Alt+P |
 | Extra Moonlight options | `--no-absolute-mouse` | Any `Moonlight.exe stream` options (see `Moonlight.exe stream --help`) |
@@ -229,3 +230,6 @@ This binds 127.0.0.1:47800 and creates `agent.dev.json` with a token. It never m
 ## Uninstall
 - **Home PC** (as administrator): `.\uninstall-agent.ps1`. Add `-RemoveData` to also delete the token and logs.
 - **This PC:** delete `RemoteSwitch.exe` and `%APPDATA%\RemoteSwitch`.
+
+## License
+MIT. See [LICENSE](LICENSE).
