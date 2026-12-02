@@ -41,12 +41,12 @@ public sealed class Switcher
     }
 
     /// <summary>
-    /// Locks the host PC after the user quit Moonlight. Skipped while a switch is in progress.
-    /// Returns the result, or null when skipped.
+    /// Locks the host PC after the user quit Moonlight. If a switch is in progress (e.g. you already started
+    /// Moonlight again), it waits for it and locks afterwards. Returns the result, or null if it gave up.
     /// </summary>
     public async Task<LockResultDto?> AutoLockAsync()
     {
-        if (!await _busy.WaitAsync(0)) return null;
+        if (!await _busy.WaitAsync(TimeSpan.FromSeconds(30))) return null;
         try
         {
             using var agent = new AgentClient(_cfg);

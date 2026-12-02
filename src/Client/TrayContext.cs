@@ -12,7 +12,7 @@ public sealed class TrayContext : ApplicationContext
     private readonly HotkeyWindow? _hotkeys;
     private readonly ClipboardSync _clipboard;
     private readonly System.Windows.Forms.Timer _moonlightWatch = new() { Interval = 2000 };
-    private bool _moonlightWasRunning;
+    private HashSet<int> _moonlightPids = new();
     private bool _checkingSignIn;
     private readonly Icon _icon;
 
@@ -35,7 +35,7 @@ public sealed class TrayContext : ApplicationContext
         _tray.ContextMenuStrip.Opening += (_, _) => BuildMenu();
         _tray.DoubleClick += (_, _) => _ = RunAsync(() => _switcher.RemoteDesktopAsync(Progress()));
         _clipboard = new ClipboardSync(cfg, Notify);
-        _moonlightWasRunning = MoonlightRunning();
+        _moonlightPids = MoonlightPids();
         _moonlightWatch.Tick += async (_, _) => await WatchMoonlightAsync();
         _moonlightWatch.Start();
         BuildMenu();
@@ -153,9 +153,12 @@ public sealed class TrayContext : ApplicationContext
     /// </summary>
     private async Task WatchMoonlightAsync()
     {
-        var running = MoonlightRunning();
-        var justClosed = _moonlightWasRunning && !running;
-        _moonlightWasRunning = running;
+        // Compare process ids, not just "is it running": a quick quit-and-restart between two checks
+        // would otherwise look like nothing happened.
+        var pids = MoonlightPids();
+        var running = pids.Count > 0;
+        var justClosed = _moonlightPids.Any(id => !pids.Contains(id));
+        _moonlightPids = pids;
 
         // A stream that started at the lock screen: notice the moment you sign in.
         if (running && _switcher.StreamStartedAtSignIn && _switcher.SignedInAt is null)
@@ -182,11 +185,11 @@ public sealed class TrayContext : ApplicationContext
 
         if (!_cfg.LockWhenMoonlightCloses || !_cfg.HasToken) return;
 
-        // Grace period: a switch (from this app or a --moonlight shortcut) restarts Moonlight within seconds.
-        await Task.Delay(TimeSpan.FromSeconds(5));
-        if (MoonlightRunning()) return;
+        // RemoteSwitch closed Moonlight itself (switching to Remote Desktop, restarting, Lock): no auto-lock.
         if (DateTime.UtcNow - _switcher.LastSelfMoonlightClose < TimeSpan.FromSeconds(20)) return;
 
+        // You quit Moonlight: lock right away, even if you start it again a moment later.
+        // You then sign in on the lock screen once; with the normal lock the stream continues.
         try
         {
             var r = await _switcher.AutoLockAsync();
@@ -219,6 +222,14 @@ public sealed class TrayContext : ApplicationContext
         {
             _checkingSignIn = false;
         }
+    }
+
+    private static HashSet<int> MoonlightPids()
+    {
+        var procs = System.Diagnostics.Process.GetProcessesByName("Moonlight");
+        var ids = procs.Select(p => p.Id).ToHashSet();
+        foreach (var p in procs) p.Dispose();
+        return ids;
     }
 
     private static bool MoonlightRunning()

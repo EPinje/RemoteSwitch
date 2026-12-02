@@ -106,7 +106,7 @@ Lock uses the normal Windows lock, the same as **Start → account picture → L
 
 The agent runs as a background service, so it asks the small helper in your session to do the lock. If that fails, the agent locks by disconnecting your session from the screen instead. That's just as safe, but Apollo then ends the stream when you sign in, and RemoteSwitch reconnects (see above).
 
-**Automatic lock:** when you quit Moonlight yourself, RemoteSwitch locks the host PC automatically, and a short notice confirms it. This is on by default; turn it off with **Lock the host PC when I quit Moonlight** in Settings. RemoteSwitch doesn't lock:
+**Automatic lock:** when you quit Moonlight yourself, RemoteSwitch locks the host PC right away, and a short notice confirms it. That also applies if you start Moonlight again a moment later: you then sign in once on the lock screen, and the stream continues. This is on by default; turn it off with **Lock the host PC when I quit Moonlight** in Settings. RemoteSwitch doesn't lock:
 - when it closes Moonlight itself to switch to Remote Desktop, or to restart Moonlight
 - when it reconnects after you signed in (see above)
 
