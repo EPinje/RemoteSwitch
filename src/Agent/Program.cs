@@ -174,6 +174,19 @@ static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessio
         }
     });
 
+    app.MapPost(Protocol.PrepareToConsolePath, async (HttpContext ctx) =>
+    {
+        try
+        {
+            return Results.Ok(await sessions.PrepareMoveAsync(ctx.RequestAborted));
+        }
+        catch (Exception ex)
+        {
+            log.Error($"prepare failed: {ex.Message}");
+            return Results.Problem(ex.Message);
+        }
+    });
+
     app.MapPost(Protocol.LockPath, async (HttpContext ctx) =>
     {
         try

@@ -115,13 +115,26 @@ public sealed class Switcher
             var before = await agent.GetStatusAsync();
 
             progress?.Report("Handing the host session back to its screen…");
+
+            // Quiet handover: let the agent remember the live Remote Desktop session, then close the
+            // Remote Desktop window here first, so it never shows "another connection was made".
+            // An older agent returns null; then the window is closed after the move, as before.
+            var prepared = await agent.PrepareToConsoleAsync();
+            var closedFirst = false;
+            if (prepared?.RdpSessionId is not null && CloseRemoteDesktopWindows())
+            {
+                closedFirst = true;
+                await Task.Delay(700); // let the host register the disconnect
+            }
+
             var result = await agent.ToConsoleAsync();
-            ClientLog.Write($"Moonlight: to-console -> moved={result.Moved} already={result.AlreadyOnConsole} ({result.Reason})");
+            ClientLog.Write($"Moonlight: to-console -> moved={result.Moved} already={result.AlreadyOnConsole} " +
+                            $"closedFirst={closedFirst} ({result.Reason})");
 
             if (result.Moved)
             {
-                // The Remote Desktop window here now only shows "disconnected"; close it.
-                CloseRemoteDesktopWindows();
+                // Without the quiet handover the Remote Desktop window now only shows "disconnected"; close it.
+                if (!closedFirst) CloseRemoteDesktopWindows();
                 await WaitForConsoleAsync(agent);
                 await Task.Delay(1500); // let the streaming host pick up the console display
             }
@@ -265,11 +278,17 @@ public sealed class Switcher
     }
 
     /// <summary>Closes Remote Desktop windows connected to the host PC (only called after the session was moved).</summary>
-    private void CloseRemoteDesktopWindows()
+    /// <summary>Closes Remote Desktop windows connected to the host PC. Returns true if one was closed.</summary>
+    private bool CloseRemoteDesktopWindows()
     {
+        var closed = false;
         try
         {
-            if (_rdp is { HasExited: false }) _rdp.Kill();
+            if (_rdp is { HasExited: false })
+            {
+                _rdp.Kill();
+                closed = true;
+            }
         }
         catch (InvalidOperationException) { }
         _rdp = null;
@@ -281,11 +300,16 @@ public sealed class Switcher
                 try
                 {
                     if (_cfg.HasHost && p.MainWindowTitle.Contains(_cfg.HostAddress, StringComparison.OrdinalIgnoreCase))
+                    {
                         p.Kill();
+                        closed = true;
+                    }
                 }
                 catch (InvalidOperationException) { }
             }
         }
+        if (closed) ClientLog.Write("Closed Remote Desktop");
+        return closed;
     }
 
     private static async Task<bool> WaitExitAsync(Process p, TimeSpan timeout)

@@ -93,7 +93,7 @@ Before connecting, RemoteSwitch:
 You then only enter your password.
 
 ### Moonlight
-- **Right after a live Remote Desktop session:** RemoteSwitch moves that session to the host PC's own screen, so Moonlight opens on your desktop without signing in.
+- **Right after a live Remote Desktop session:** RemoteSwitch moves that session to the host PC's own screen, so Moonlight opens on your desktop without signing in. It first tells the agent which session to expect, then closes Remote Desktop on this PC, and only then moves the session. That way Remote Desktop doesn't flash "You have been disconnected because another connection was made". The agent accepts that just-closed session for 15 seconds only.
 - **After a session that was left disconnected** (you closed Remote Desktop without signing out), RemoteSwitch does **not** unlock it by default. Moonlight shows the lock screen, and you sign in with your PIN or password, as at the PC. This stops a session from hours ago from suddenly appearing unlocked on the host PC's screen.
 
   To let RemoteSwitch unlock such a session too, install the agent with `-AllowReattach`.
@@ -151,7 +151,7 @@ Settings are stored in `%APPDATA%\RemoteSwitch\client.json`. The token is encryp
   - After 5 wrong tokens within a minute, the agent locks that address out for 5 minutes.
 - **What the agent can do** (fixed actions only; it can't run arbitrary commands):
   - report session status
-  - move a live Remote Desktop session to the screen
+  - move a live Remote Desktop session to the screen (or the one this PC closed less than 15 seconds ago)
   - lock the screen (normal Windows lock, through the helper in your session)
   - read and write clipboard text
 - **The session takeover for Moonlight:** the agent runs as SYSTEM, so moving a live Remote Desktop session to the screen needs no password. Disconnected sessions are only reattached with `-AllowReattach`. While you stream, anyone at the host PC can use your desktop. The host PC locks automatically when you quit Moonlight, and Ctrl+Alt+L locks it at any time.

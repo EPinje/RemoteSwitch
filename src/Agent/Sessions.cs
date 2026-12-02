@@ -12,6 +12,10 @@ public sealed class Sessions
     private readonly bool _allowReattach;
     private readonly SemaphoreSlim _moveLock = new(1, 1);
 
+    /// <summary>How long a prepared Remote Desktop session may be reattached after the client closed its window.</summary>
+    public static readonly TimeSpan PrepareWindow = TimeSpan.FromSeconds(15);
+    private (int Id, string? User, DateTime At)? _prepared;
+
     public Sessions(FileLog log, bool dryRun, bool allowReattachDisconnected)
     {
         _log = log;
@@ -68,6 +72,33 @@ public sealed class Sessions
         }
     }
 
+    /// <summary>
+    /// Step 1 of a quiet switch to Moonlight: remember the live Remote Desktop session. The client then
+    /// closes its Remote Desktop window (which disconnects the session without any notice) and calls
+    /// /to-console, which may reattach exactly this session within <see cref="PrepareWindow"/>.
+    /// </summary>
+    public async Task<PrepareResultDto> PrepareMoveAsync(CancellationToken ct)
+    {
+        await _moveLock.WaitAsync(ct);
+        try
+        {
+            var rdp = ActiveRdp(Enumerate());
+            if (rdp is null)
+            {
+                _prepared = null;
+                return new PrepareResultDto(null, "No live Remote Desktop session.");
+            }
+
+            _prepared = (rdp.Id, rdp.User, DateTime.UtcNow);
+            _log.Info($"Prepared move of Remote Desktop session {rdp.Id} ({rdp.User})");
+            return new PrepareResultDto(rdp.Id, $"Remote Desktop session {rdp.Id} ({rdp.User}) can be moved for {PrepareWindow.TotalSeconds:0} s.");
+        }
+        finally
+        {
+            _moveLock.Release();
+        }
+    }
+
     public async Task<ToConsoleResultDto> MoveToConsoleAsync(CancellationToken ct)
     {
         await _moveLock.WaitAsync(ct);
@@ -85,6 +116,22 @@ public sealed class Sessions
             var target = ActiveRdp(sessions);
             var disconnected = consoleHasUser ? null
                 : sessions.FirstOrDefault(s => s.State == "Disconnected" && !string.IsNullOrEmpty(s.User));
+
+            // 1b) The Remote Desktop session prepared a moment ago, which the client has just disconnected
+            //     by closing its window. Only that session, same user, and only within PrepareWindow.
+            var prepared = _prepared;
+            _prepared = null;
+            if (target is null && !consoleHasUser && prepared is { } prep && DateTime.UtcNow - prep.At < PrepareWindow)
+            {
+                var same = sessions.FirstOrDefault(s =>
+                    s.Id == prep.Id && s.State == "Disconnected" && string.Equals(s.User, prep.User, StringComparison.OrdinalIgnoreCase));
+                if (same is not null)
+                {
+                    _log.Info($"Reattaching prepared session {same.Id} ({same.User}), disconnected by the client just now");
+                    target = same;
+                    disconnected = null;
+                }
+            }
 
             if (target is null && disconnected is not null)
             {

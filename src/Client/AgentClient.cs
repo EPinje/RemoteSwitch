@@ -10,6 +10,9 @@ public class SwitchException(string message) : Exception(message);
 /// <summary>The host PC can't do this right now (e.g. nobody is signed in on its screen). Not a fault.</summary>
 public sealed class HostUnavailableException(string message) : SwitchException(message);
 
+/// <summary>The host agent doesn't know this request (it's an older version).</summary>
+public sealed class AgentTooOldException(string message) : SwitchException(message);
+
 /// <summary>Talks to the host agent over Tailscale.</summary>
 public sealed class AgentClient : IDisposable
 {
@@ -30,6 +33,19 @@ public sealed class AgentClient : IDisposable
 
     public Task<ToConsoleResultDto> ToConsoleAsync(CancellationToken ct = default) =>
         SendAsync<ToConsoleResultDto>(HttpMethod.Post, Protocol.ToConsolePath, ct);
+
+    /// <summary>Asks the agent to remember the live Remote Desktop session. Null when the agent is too old for this.</summary>
+    public async Task<PrepareResultDto?> PrepareToConsoleAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            return await SendAsync<PrepareResultDto>(HttpMethod.Post, Protocol.PrepareToConsolePath, ct);
+        }
+        catch (AgentTooOldException)
+        {
+            return null;
+        }
+    }
 
     public Task<LockResultDto> LockAsync(CancellationToken ct = default) =>
         SendAsync<LockResultDto>(HttpMethod.Post, Protocol.LockPath, ct);
@@ -68,7 +84,7 @@ public sealed class AgentClient : IDisposable
                 case HttpStatusCode.RequestEntityTooLarge:
                     throw new SwitchException("Clipboard text is too large (max 1 million characters).");
                 case HttpStatusCode.NotFound:
-                    throw new SwitchException("The host agent is an older version. Update it with install-agent.ps1.");
+                    throw new AgentTooOldException("The host agent is an older version. Update it with install-agent.ps1.");
             }
 
             if (!resp.IsSuccessStatusCode)

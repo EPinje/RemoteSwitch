@@ -12,6 +12,7 @@ public static class Protocol
 
     public const string StatusPath = "/status";
     public const string ToConsolePath = "/to-console";
+    public const string PrepareToConsolePath = "/to-console/prepare";
     public const string LockPath = "/lock";
     public const string ClipboardPath = "/clipboard";
     public const string ClipboardSeqPath = "/clipboard/seq";
@@ -58,6 +59,12 @@ public sealed record StatusDto(
 
 /// <summary>Answer to POST /to-console. NeedsSignIn: a disconnected session exists but is not reattached by policy.</summary>
 public sealed record ToConsoleResultDto(bool Moved, bool AlreadyOnConsole, string Reason, bool NeedsSignIn = false);
+
+/// <summary>
+/// Answer to POST /to-console/prepare. RdpSessionId is the live Remote Desktop session the agent will
+/// accept for the next /to-console within 15 s, even after the client has closed its Remote Desktop window.
+/// </summary>
+public sealed record PrepareResultDto(int? RdpSessionId, string Reason);
 
 /// <summary>Answer to POST /lock.</summary>
 public sealed record LockResultDto(bool Locked, string Reason);
