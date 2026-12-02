@@ -99,10 +99,12 @@ You then only enter your password.
   To let RemoteSwitch unlock such a session too, install the agent with `-AllowReattach`.
 - **With Moonlight only** (no Remote Desktop before), RemoteSwitch just starts Moonlight.
 
-**Reconnect after signing in:** when you sign in on the lock screen through Moonlight, the host PC may end the stream a few seconds later as your session takes over the screen. If that happens within 45 seconds of signing in, RemoteSwitch starts the stream again by itself (once), and you land on your desktop.
+**Reconnect after signing in:** after a session was left *disconnected* (you closed Remote Desktop without signing out), the host PC's screen shows a separate sign-in screen. When you sign in there through Moonlight, Windows swaps your session onto the screen, and Apollo ends the stream. If that happens within 45 seconds of signing in, RemoteSwitch starts the stream again by itself (once), and you land on your desktop. After a normal lock (see below), the stream simply continues when you sign in.
 
 ### Lock host PC
-Lock disconnects your session from the host PC's own screen. Windows then shows the lock screen, and getting back in needs your password or PIN, either at the PC or through Moonlight.
+Lock uses the normal Windows lock, the same as **Start → account picture → Lock** on the host PC. Your session stays where it is, the screen shows the lock screen, and getting back in needs your password or PIN, either at the PC or through Moonlight. When you sign in through Moonlight, the stream continues.
+
+The agent runs as a background service, so it asks the small helper in your session to do the lock. If that fails, the agent locks by disconnecting your session from the screen instead. That's just as safe, but Apollo then ends the stream when you sign in, and RemoteSwitch reconnects (see above).
 
 **Automatic lock:** when you quit Moonlight yourself, RemoteSwitch locks the host PC automatically, and a short notice confirms it. This is on by default; turn it off with **Lock the host PC when I quit Moonlight** in Settings. RemoteSwitch doesn't lock:
 - when it closes Moonlight itself to switch to Remote Desktop, or to restart Moonlight
@@ -150,7 +152,7 @@ Settings are stored in `%APPDATA%\RemoteSwitch\client.json`. The token is encryp
 - **What the agent can do** (fixed actions only; it can't run arbitrary commands):
   - report session status
   - move a live Remote Desktop session to the screen
-  - lock the screen
+  - lock the screen (normal Windows lock, through the helper in your session)
   - read and write clipboard text
 - **The session takeover for Moonlight:** the agent runs as SYSTEM, so moving a live Remote Desktop session to the screen needs no password. Disconnected sessions are only reattached with `-AllowReattach`. While you stream, anyone at the host PC can use your desktop. The host PC locks automatically when you quit Moonlight, and Ctrl+Alt+L locks it at any time.
 - **Clipboard:**
@@ -223,7 +225,8 @@ macOS's own Terminal uses zsh and has no `timeout` command. There, use `nc -vz -
 - **Remote Desktop asks for the password every time:** Windows often doesn't use saved passwords for PCs that aren't in a company domain. That's a Windows policy on this PC, not RemoteSwitch.
 - **Moonlight: "Host returned error: Permission denied (Error 403)":** in Apollo's web UI (`https://localhost:47990` on the host PC) → Clients, allow **Launch apps** for this PC.
 - **Moonlight stops working after you sign out on the host PC:** Apollo must run as a Windows service (`ApolloService`), not as a program in your session.
-- **The stream ends right after you sign in through Moonlight:** RemoteSwitch reconnects by itself (see [Moonlight](#moonlight)). If you start Moonlight without RemoteSwitch, start it again after signing in.
+- **The stream ends right after you sign in through Moonlight:** this happens when your session was disconnected rather than locked, for example after closing Remote Desktop without signing out. RemoteSwitch reconnects by itself (see [Moonlight](#moonlight)). If you start Moonlight without RemoteSwitch, start it again after signing in.
+- **Locking the host by hand inside the stream:** use the host's Start menu → account picture → **Lock**. Win+L always locks the PC you're sitting at, not the host.
 - **A message flashes too quickly to read:** record the screen with **Win+Shift+R** (Snipping Tool) and step through the video. Inside the stream, **Win+N** shows the host PC's recent notifications.
 - **Clipboard sync says the host agent is an older version:** update the agent (see [Upgrading](#upgrading)).
 

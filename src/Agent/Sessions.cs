@@ -25,18 +25,47 @@ public sealed class Sessions
         var consoleId = ConsoleSessionId();
         var console = sessions.FirstOrDefault(s => s.Id == consoleId);
         var rdp = ActiveRdp(sessions);
+        var hasUser = console is { State: "Active" } && !string.IsNullOrEmpty(console.User);
 
         return new StatusDto(
             Machine: Environment.MachineName,
             ConsoleSessionId: consoleId,
             ConsoleUser: console?.User,
-            ConsoleHasUser: console is { State: "Active" } && !string.IsNullOrEmpty(console.User),
+            ConsoleHasUser: hasUser,
             RdpActive: rdp is not null,
             RdpSessionId: rdp?.Id,
             RdpUser: rdp?.User,
             StreamHostRunning: StreamHostRunning(),
             Sessions: sessions,
-            DryRun: _dryRun);
+            DryRun: _dryRun,
+            ConsoleLocked: hasUser && IsLocked(consoleId) == true);
+    }
+
+    /// <summary>
+    /// True when the session shows the Windows lock screen (normal lock), false when unlocked,
+    /// null when Windows doesn't say. Uses WTSSessionInfoEx.
+    /// </summary>
+    public static bool? IsLocked(int sessionId)
+    {
+        if (!WTSQuerySessionInformation(IntPtr.Zero, sessionId, WTS_INFO_CLASS.WTSSessionInfoEx, out var buf, out var bytes))
+            return null;
+        try
+        {
+            if (bytes < 20 || Marshal.ReadInt32(buf, 0) != 1) return null; // Level must be 1
+            // WTSINFOEX_LEVEL1 starts at offset 8 (the union holds LARGE_INTEGERs, so it is 8-byte aligned):
+            // SessionId @8, SessionState @12, SessionFlags @16. Check the id to be sure of the layout.
+            if (Marshal.ReadInt32(buf, 8) != sessionId) return null;
+            return Marshal.ReadInt32(buf, 16) switch
+            {
+                WTS_SESSIONSTATE_LOCK => true,
+                WTS_SESSIONSTATE_UNLOCK => false,
+                _ => null,
+            };
+        }
+        finally
+        {
+            WTSFreeMemory(buf);
+        }
     }
 
     public async Task<ToConsoleResultDto> MoveToConsoleAsync(CancellationToken ct)
@@ -112,8 +141,13 @@ public sealed class Sessions
         }
     }
 
-    /// <summary>Locks the host PC's screen by disconnecting the signed-in console session (password/PIN needed to return).</summary>
-    public async Task<LockResultDto> LockAsync(CancellationToken ct)
+    /// <summary>
+    /// Locks the host PC's screen. First the normal Windows lock inside your session (like Start → Lock):
+    /// the session stays on the screen, so a Moonlight stream survives signing in again. If that doesn't
+    /// work, it falls back to disconnecting the session, which also locks but makes Apollo end the stream
+    /// when you sign in.
+    /// </summary>
+    public async Task<LockResultDto> LockAsync(ClipboardHost sessionHelper, CancellationToken ct)
     {
         await _moveLock.WaitAsync(ct);
         try
@@ -123,12 +157,36 @@ public sealed class Sessions
             if (console is not { State: "Active" } || string.IsNullOrEmpty(console.User))
                 return new LockResultDto(false, "Nobody is signed in on the host PC's screen; it is already locked.");
 
+            if (IsLocked(consoleId) == true)
+                return new LockResultDto(false, $"The host PC is already locked ({console.User}).");
+
             if (_dryRun)
             {
-                _log.Info($"[dry-run] would disconnect console session {consoleId} ({console.User})");
+                _log.Info($"[dry-run] would lock console session {consoleId} ({console.User})");
                 return new LockResultDto(false, $"Dry run: would lock session {consoleId} ({console.User}).");
             }
 
+            // 1) Normal lock inside the session.
+            try
+            {
+                await sessionHelper.LockWorkstationAsync(ct);
+                for (var i = 0; i < 12; i++) // LockWorkStation returns before the lock screen is up
+                {
+                    if (IsLocked(consoleId) == true)
+                    {
+                        _log.Info($"Locked (normal lock): console session {consoleId} ({console.User})");
+                        return new LockResultDto(true, $"Host PC locked ({console.User}).");
+                    }
+                    await Task.Delay(250, ct);
+                }
+                _log.Warn("Normal lock was requested but the session doesn't report locked; disconnecting instead.");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log.Warn($"Normal lock failed ({ex.Message}); disconnecting the session instead.");
+            }
+
+            // 2) Fallback: disconnect the session from the screen. Still locked, never left open.
             if (!WTSDisconnectSession(IntPtr.Zero, consoleId, false))
             {
                 var err = Marshal.GetLastWin32Error();
@@ -136,7 +194,7 @@ public sealed class Sessions
                 return new LockResultDto(false, $"Could not lock (error {err}).");
             }
 
-            _log.Info($"Locked: disconnected console session {consoleId} ({console.User})");
+            _log.Info($"Locked (disconnected): console session {consoleId} ({console.User})");
             return new LockResultDto(true, $"Host PC locked ({console.User}).");
         }
         finally
@@ -223,7 +281,11 @@ public sealed class Sessions
     {
         WTSUserName = 5,
         WTSDomainName = 7,
+        WTSSessionInfoEx = 25,
     }
+
+    private const int WTS_SESSIONSTATE_LOCK = 0;
+    private const int WTS_SESSIONSTATE_UNLOCK = 1;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WTS_SESSION_INFO

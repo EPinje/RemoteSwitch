@@ -179,7 +179,7 @@ static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessio
         try
         {
             log.Info($"lock requested by {ctx.Connection.RemoteIpAddress}");
-            return Results.Ok(await sessions.LockAsync(ctx.RequestAborted));
+            return Results.Ok(await sessions.LockAsync(clipboard, ctx.RequestAborted));
         }
         catch (Exception ex)
         {

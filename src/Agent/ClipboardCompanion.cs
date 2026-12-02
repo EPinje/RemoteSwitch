@@ -9,6 +9,7 @@ namespace RemoteSwitch.Agent;
 ///   {"op":"seq"}               -> {"ok":true,"seq":123}
 ///   {"op":"get"}               -> {"ok":true,"seq":123,"text":"..."}
 ///   {"op":"set","text":"..."}  -> {"ok":true,"seq":124}
+///   {"op":"lock"}              -> {"ok":true}   (normal Windows lock of that session)
 /// It exits when stdin closes.
 /// </summary>
 public static class ClipboardCompanion
@@ -49,6 +50,10 @@ public static class ClipboardCompanion
                 "seq" => new Response(true, NativeClipboard.Sequence(), null, null),
                 "get" => new Response(true, NativeClipboard.Sequence(), NativeClipboard.GetText(), null),
                 "set" => Set(req.Text ?? ""),
+                // Normal Windows lock (like Start → Lock): the session stays where it is.
+                "lock" => LockWorkStation()
+                    ? new Response(true, 0, null, null)
+                    : new Response(false, 0, null, $"LockWorkStation failed ({System.Runtime.InteropServices.Marshal.GetLastWin32Error()})"),
                 _ => new Response(false, 0, null, $"unknown op '{req.Op}'"),
             };
         }
@@ -57,6 +62,9 @@ public static class ClipboardCompanion
             return new Response(false, 0, null, ex.Message);
         }
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool LockWorkStation();
 
     private static Response Set(string text)
     {

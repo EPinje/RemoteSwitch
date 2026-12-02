@@ -36,7 +36,8 @@ public sealed class Switcher
     public async Task<bool> HostSignedInAsync()
     {
         using var agent = new AgentClient(_cfg);
-        return (await agent.GetStatusAsync()).ConsoleHasUser;
+        var s = await agent.GetStatusAsync();
+        return s.ConsoleHasUser && !s.ConsoleLocked;
     }
 
     /// <summary>
@@ -181,9 +182,11 @@ public sealed class Switcher
         var lines = new List<string>
         {
             $"Host PC: {s.Machine}{(s.DryRun ? "  (agent in DRY-RUN/dev mode)" : "")}",
-            s.ConsoleHasUser
-                ? $"Own screen: signed in ({s.ConsoleUser}), ready for Moonlight"
-                : "Own screen: nobody signed in / locked",
+            !s.ConsoleHasUser
+                ? "Own screen: nobody signed in"
+                : s.ConsoleLocked
+                    ? $"Own screen: locked ({s.ConsoleUser}); sign in through Moonlight"
+                    : $"Own screen: signed in ({s.ConsoleUser}), ready for Moonlight",
             s.RdpActive
                 ? $"Remote Desktop: active (session {s.RdpSessionId}, {s.RdpUser})"
                 : "Remote Desktop: not active",

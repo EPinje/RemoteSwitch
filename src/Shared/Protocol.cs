@@ -53,7 +53,8 @@ public sealed record StatusDto(
     string? RdpUser,
     bool StreamHostRunning,
     IReadOnlyList<SessionInfo> Sessions,
-    bool DryRun);
+    bool DryRun,
+    bool ConsoleLocked = false);
 
 /// <summary>Answer to POST /to-console. NeedsSignIn: a disconnected session exists but is not reattached by policy.</summary>
 public sealed record ToConsoleResultDto(bool Moved, bool AlreadyOnConsole, string Reason, bool NeedsSignIn = false);

@@ -11,9 +11,10 @@ using RemoteSwitch.Shared;
 namespace RemoteSwitch.Agent;
 
 /// <summary>
-/// Clipboard of the user signed in on the console. Running as SYSTEM, it keeps a companion process
-/// ("--clipboard-companion") alive inside that user's session and talks to it over pipes.
-/// When not running as SYSTEM (dev mode), it uses this process's own clipboard.
+/// Actions that must run inside the session of the user signed in on the console: the clipboard and the
+/// normal Windows lock. Running as SYSTEM, it keeps a companion process ("--clipboard-companion") alive
+/// inside that user's session and talks to it over pipes. When not running as SYSTEM (dev mode), clipboard
+/// calls use this process's own clipboard, and locking is refused.
 /// </summary>
 public sealed class ClipboardHost : IDisposable
 {
@@ -45,6 +46,14 @@ public sealed class ClipboardHost : IDisposable
     public async Task<long> SetAsync(string text, CancellationToken ct) =>
         (await SendAsync(new ClipboardCompanion.Request("set", text), ct)).Seq;
 
+    /// <summary>Normal Windows lock of the console user's session (like Start → Lock).</summary>
+    public async Task LockWorkstationAsync(CancellationToken ct)
+    {
+        if (!_useCompanion)
+            throw new InvalidOperationException("Locking needs the agent to run as SYSTEM.");
+        await SendAsync(new ClipboardCompanion.Request("lock", null), ct);
+    }
+
     private async Task<ClipboardCompanion.Response> SendAsync(ClipboardCompanion.Request req, CancellationToken ct)
     {
         var line = JsonSerializer.Serialize(req, ClipboardCompanion.Json);
@@ -73,7 +82,7 @@ public sealed class ClipboardHost : IDisposable
             }
         }
 
-        if (!resp.Ok) throw new InvalidOperationException("Clipboard: " + resp.Error);
+        if (!resp.Ok) throw new InvalidOperationException($"{(req.Op == "lock" ? "Lock" : "Clipboard")}: {resp.Error}");
         return resp;
     }
 
