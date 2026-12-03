@@ -230,6 +230,11 @@ public sealed class Switcher
         };
         if (s.AgentVersion != Protocol.Version)
             lines.Add("The agent and this app are different versions: update the older one.");
+        var signedIn = s.Sessions.FirstOrDefault(x => !string.IsNullOrEmpty(x.User))?.User;
+        if (s.AllowedUser is not null && signedIn is not null &&
+            !s.Sessions.Any(x => UserNames.Matches(s.AllowedUser, x.User)))
+            lines.Add($"The agent only serves \"{s.AllowedUser}\", but the user signed in is {signedIn}: " +
+                      "rerun install-agent.ps1 -User NAME on the host PC.");
         if (s.AgentVersion is not null && s.AllowedUser is null)
             lines.Add("The agent serves ANY user: rerun install-agent.ps1 to limit it to one.");
         return string.Join(Environment.NewLine, lines);

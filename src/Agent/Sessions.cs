@@ -33,11 +33,7 @@ public sealed class Sessions
     public bool IsAllowed(string? user)
     {
         if (_allowedUser.Length == 0) return true;
-        if (string.IsNullOrEmpty(user)) return false;
-        if (_allowedUser.Contains('\\'))
-            return string.Equals(user, _allowedUser, StringComparison.OrdinalIgnoreCase);
-        var name = user[(user.LastIndexOf('\\') + 1)..];
-        return string.Equals(name, _allowedUser, StringComparison.OrdinalIgnoreCase);
+        return UserNames.Matches(_allowedUser, user);
     }
 
     /// <summary>Null when the user on the host's screen may be served; otherwise the reason why not.</summary>
@@ -159,6 +155,24 @@ public sealed class Sessions
                     _log.Info($"Reattaching prepared session {same.Id} ({same.User}), disconnected by the client just now");
                     target = same;
                     disconnected = null;
+                }
+            }
+
+            // A live Remote Desktop session of a user the agent does not serve: say so, instead of
+            // letting Moonlight open on a lock screen while Remote Desktop stays connected.
+            if (target is null)
+            {
+                var foreign = sessions.FirstOrDefault(s =>
+                    s.State == "Active" &&
+                    s.Station.StartsWith("RDP-Tcp#", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrEmpty(s.User) &&
+                    !IsAllowed(s.User));
+                if (foreign is not null)
+                {
+                    _log.Info($"Refused: Remote Desktop session {foreign.Id} belongs to {foreign.User}, allowed user is {_allowedUser}");
+                    return new ToConsoleResultDto(false, false,
+                        $"The Remote Desktop session belongs to {foreign.User}, but the agent only serves \"{_allowedUser}\". " +
+                        "On the host PC, rerun install-agent.ps1 with -User and the right name.");
                 }
             }
 

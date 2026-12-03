@@ -1,7 +1,7 @@
 <Project>
   <!-- One version for the tray app, the agent and the shared library. Release tags must match it (v0.4.0). -->
   <PropertyGroup>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <Product>RemoteSwitch</Product>
     <Authors>EPinje</Authors>
     <Copyright>Copyright (c) 2026 EPinje. MIT License.</Copyright>

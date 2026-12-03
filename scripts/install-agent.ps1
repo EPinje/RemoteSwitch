@@ -87,13 +87,40 @@ if (-not $token) {
     $token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 }
 # The one user the agent serves: -User, else what is already saved, else who is signed in on the screen now.
+# Every name is checked against Windows and saved the way Windows writes it ("PCNAME\name"), so a
+# mistyped name is refused here instead of making the agent ignore everybody.
+function Resolve-WindowsUser([string]$Name) {
+    if (-not $Name) { return $null }
+    try {
+        $sid = (New-Object Security.Principal.NTAccount($Name)).Translate([Security.Principal.SecurityIdentifier])
+        return $sid.Translate([Security.Principal.NTAccount]).Value
+    } catch {
+        return $null
+    }
+}
+
 $allowedUser = $null
 if ($PSBoundParameters.ContainsKey("User")) {
-    $allowedUser = $User
+    if ($User) {
+        $allowedUser = Resolve-WindowsUser $User
+        if (-not $allowedUser) { $allowedUser = Resolve-WindowsUser (($User -split "\\")[-1]) }
+        if (-not $allowedUser) {
+            throw "Windows knows no user called `"$User`" on this PC. Use the name that whoami shows, for example: -User $(whoami)"
+        }
+    }
 } else {
-    if ($oldConfig -and ($oldConfig.PSObject.Properties.Name -contains "allowedUser")) { $allowedUser = $oldConfig.allowedUser }
-    if (-not $allowedUser) { $allowedUser = (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName }
-    if (-not $allowedUser) { $allowedUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name }
+    if ($oldConfig -and ($oldConfig.PSObject.Properties.Name -contains "allowedUser") -and $oldConfig.allowedUser) {
+        $allowedUser = Resolve-WindowsUser $oldConfig.allowedUser
+        if (-not $allowedUser) { Write-Warning "The saved user `"$($oldConfig.allowedUser)`" does not exist on this PC; picking the signed-in user instead." }
+    }
+    if (-not $allowedUser) {
+        # Windows can report the user on the screen as "Name\PCNAME\user"; then the last two parts are the user.
+        $onScreen = [string](Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName
+        $allowedUser = Resolve-WindowsUser $onScreen
+        $parts = $onScreen -split "\\"
+        if (-not $allowedUser -and $parts.Count -gt 2) { $allowedUser = Resolve-WindowsUser ($parts[-2] + "\" + $parts[-1]) }
+    }
+    if (-not $allowedUser) { $allowedUser = Resolve-WindowsUser ([Security.Principal.WindowsIdentity]::GetCurrent().Name) }
 }
 
 [ordered]@{ token = $token; port = $Port; allowReattachDisconnected = [bool]$AllowReattach; allowedUser = [string]$allowedUser } |

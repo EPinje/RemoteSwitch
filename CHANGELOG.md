@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+- **Fixed: the installer could save a user name that doesn't exist.** On some PCs Windows reports the signed-in user as `Name\PCNAME\user`. The agent then served nobody: switching to Moonlight left Remote Desktop open, and clipboard sync stayed paused. `install-agent.ps1` now checks every name against Windows, and replaces a wrong saved name when you run it again.
+- When a Remote Desktop session belongs to a user the agent doesn't serve, the switch to Moonlight stops with a message that says so.
+- **Host status…** shows when the allowed user and the signed-in user differ.
+
+If you installed 0.4.0, rerun `install-agent.ps1` from this release as administrator on the host PC.
+
 ## 0.4.0
 Safety:
 - **The host PC locks itself** when the tray app's "still streaming" messages stop for 45 seconds (the other PC went to sleep, lost its network, or the tray app was closed).
