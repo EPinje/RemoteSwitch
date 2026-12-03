@@ -16,7 +16,7 @@ using RemoteSwitch.Shared;
 if (args.Contains("--clipboard-companion", StringComparer.OrdinalIgnoreCase))
     return ClipboardCompanion.Run();
 
-var dev =args.Contains("--dev", StringComparer.OrdinalIgnoreCase);
+var dev = args.Contains("--dev", StringComparer.OrdinalIgnoreCase);
 var configPath = ArgValue(args, "--config")
     ?? (dev ? Path.Combine(Environment.CurrentDirectory, "agent.dev.json")
             : Path.Combine(AgentConfig.DefaultDirectory, "agent.json"));
@@ -47,16 +47,23 @@ catch (Exception ex)
 
 if (int.TryParse(ArgValue(args, "--port"), out var portOverride)) config.Port = portOverride;
 
-var sessions = new Sessions(log, dryRun: dev, allowReattachDisconnected: config.AllowReattachDisconnected);
+var sessions = new Sessions(log, dryRun: dev, allowReattachDisconnected: config.AllowReattachDisconnected,
+    allowedUser: config.AllowedUser);
 var guard = new AuthGuard(config.Token, log);
-using var clipboard = new ClipboardHost(log);
+// --dev-companion (testing): start the session helper as a separate process, as the installed agent does.
+using var clipboard = new ClipboardHost(log, companionAsSelf: dev && args.Contains("--dev-companion", StringComparer.OrdinalIgnoreCase));
+var lease = new StreamLease(log);
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.Cancel();
 
-log.Info($"RemoteSwitch agent starting ({(dev ? "DEV / dry run" : "normal")}), config {configPath}, " +
-         $"reattach disconnected sessions: {(config.AllowReattachDisconnected ? "ON" : "off")}");
+log.Info($"RemoteSwitch agent {Protocol.Version} starting ({(dev ? "DEV / dry run" : "normal")}), config {configPath}, " +
+         $"reattach disconnected sessions: {(config.AllowReattachDisconnected ? "ON" : "off")}, " +
+         $"allowed user: {(string.IsNullOrWhiteSpace(config.AllowedUser) ? "ANY (set one with install-agent.ps1 -User)" : config.AllowedUser)}");
+
+// The host locks itself when a stream's keepalives stop without a proper end.
+_ = lease.RunAsync(ct => sessions.LockAsync(clipboard, ct), stop.Token);
 
 while (!stop.IsCancellationRequested)
 {
@@ -74,7 +81,7 @@ while (!stop.IsCancellationRequested)
     WebApplication? app = null;
     try
     {
-        app = BuildApp(ip, config.Port, dev, sessions, clipboard, guard, log);
+        app = BuildApp(ip, config.Port, dev, sessions, clipboard, lease, guard, log);
         await app.StartAsync(stop.Token);
         log.Info($"Listening on http://{ip}:{config.Port}");
 
@@ -103,7 +110,8 @@ while (!stop.IsCancellationRequested)
 log.Info("RemoteSwitch agent stopped");
 return 0;
 
-static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessions, ClipboardHost clipboard, AuthGuard guard, FileLog log)
+static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessions, ClipboardHost clipboard, StreamLease lease,
+    AuthGuard guard, FileLog log)
 {
     var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     {
@@ -151,7 +159,7 @@ static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessio
     {
         try
         {
-            return Results.Ok(sessions.GetStatus());
+            return Results.Ok(sessions.GetStatus() with { StreamLeaseActive = lease.Active });
         }
         catch (Exception ex)
         {
@@ -192,6 +200,7 @@ static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessio
         try
         {
             log.Info($"lock requested by {ctx.Connection.RemoteIpAddress}");
+            lease.End("lock requested");
             return Results.Ok(await sessions.LockAsync(clipboard, ctx.RequestAborted));
         }
         catch (Exception ex)
@@ -201,10 +210,29 @@ static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessio
         }
     });
 
+    app.MapPost(Protocol.StreamKeepAlivePath, () =>
+    {
+        lease.Touch();
+        return Results.Ok(new LeaseDto(true, Protocol.LeaseSeconds));
+    });
+
+    app.MapPost(Protocol.StreamEndPath, () =>
+    {
+        lease.End("ended by the tray app");
+        return Results.Ok(new LeaseDto(false, 0));
+    });
+
+    // The clipboard is only shared for the allowed user (when one is set).
+    IResult? ClipboardRefusal() =>
+        sessions.ConsoleUserRefusal() is { } why
+            ? Results.Problem(why, statusCode: StatusCodes.Status503ServiceUnavailable)
+            : null;
+
     app.MapGet(Protocol.ClipboardSeqPath, async (HttpContext ctx) =>
     {
         try
         {
+            if (ClipboardRefusal() is { } refused) return refused;
             return Results.Ok(new ClipboardDto(await clipboard.SeqAsync(ctx.RequestAborted), null));
         }
         catch (Exception ex)
@@ -217,6 +245,7 @@ static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessio
     {
         try
         {
+            if (ClipboardRefusal() is { } refused) return refused;
             return Results.Ok(await clipboard.GetAsync(ctx.RequestAborted));
         }
         catch (Exception ex)
@@ -232,6 +261,7 @@ static WebApplication BuildApp(IPAddress ip, int port, bool dev, Sessions sessio
             return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
         try
         {
+            if (ClipboardRefusal() is { } refused) return refused;
             var seq = await clipboard.SetAsync(body.Text, ctx.RequestAborted);
             log.Info($"clipboard set from {ctx.Connection.RemoteIpAddress} ({body.Text.Length} chars)");
             return Results.Ok(new ClipboardDto(seq, null));

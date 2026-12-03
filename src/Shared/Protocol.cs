@@ -16,6 +16,19 @@ public static class Protocol
     public const string LockPath = "/lock";
     public const string ClipboardPath = "/clipboard";
     public const string ClipboardSeqPath = "/clipboard/seq";
+    public const string StreamKeepAlivePath = "/stream/keepalive";
+    public const string StreamEndPath = "/stream/end";
+
+    /// <summary>
+    /// While a stream runs, the tray app tells the agent "still streaming" every <see cref="KeepAliveSeconds"/>.
+    /// If the agent hears nothing for <see cref="LeaseSeconds"/>, it locks the host PC by itself.
+    /// </summary>
+    public const int KeepAliveSeconds = 10;
+    public const int LeaseSeconds = 45;
+
+    /// <summary>Version of this build (from Directory.Build.props), e.g. "0.4.0".</summary>
+    public static string Version =>
+        typeof(Protocol).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "?";
 
     /// <summary>Largest clipboard text accepted, in characters.</summary>
     public const int MaxClipboardChars = 1_000_000;
@@ -55,7 +68,13 @@ public sealed record StatusDto(
     bool StreamHostRunning,
     IReadOnlyList<SessionInfo> Sessions,
     bool DryRun,
-    bool ConsoleLocked = false);
+    bool ConsoleLocked = false,
+    string? AgentVersion = null,
+    string? AllowedUser = null,
+    bool StreamLeaseActive = false);
+
+/// <summary>Answer to POST /stream/keepalive and /stream/end.</summary>
+public sealed record LeaseDto(bool Active, int Seconds);
 
 /// <summary>Answer to POST /to-console. NeedsSignIn: a disconnected session exists but is not reattached by policy.</summary>
 public sealed record ToConsoleResultDto(bool Moved, bool AlreadyOnConsole, string Reason, bool NeedsSignIn = false);

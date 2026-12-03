@@ -3,10 +3,13 @@
   Builds release versions of both parts into .\publish\.
     publish\agent\RemoteSwitch.Agent.exe   self-contained single file for the host PC (no .NET needed there)
     publish\client\RemoteSwitch.exe        tray app for the PC you connect from (uses the installed .NET 10 Desktop runtime)
+  Before building it checks that every PowerShell script parses, so a broken install script can't be released.
 #>
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $root 'publish'
+
+& (Join-Path $PSScriptRoot 'check-scripts.ps1')
 
 dotnet publish (Join-Path $root 'src\Agent\Agent.csproj') -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none `

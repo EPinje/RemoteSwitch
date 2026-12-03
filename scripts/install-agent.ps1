@@ -8,6 +8,7 @@
     readable only by SYSTEM and Administrators.
   - Registers a scheduled task that runs the agent as SYSTEM at startup and restarts it if it stops.
   - Opens TCP port 47800 inbound, only on the Tailscale adapter and only from Tailscale addresses (100.64.0.0/10).
+  - Limits the agent to one Windows user (the one signed in on this PC now, or -User).
   - Checks that Remote Desktop is enabled (it does NOT change that setting).
   - Prints the token once, to paste into RemoteSwitch's Settings on the other PC.
 
@@ -15,6 +16,10 @@
   Only print the existing token and exit.
 .PARAMETER NewToken
   Replace the token with a new one (the client must then be updated).
+.PARAMETER User
+  The only Windows user whose sessions the agent moves to the screen and whose clipboard it shares,
+  e.g. "PCNAME\name" or just "name". Default: the value already saved, else the user signed in on this
+  PC's screen right now. Use -User "" to allow any user (not advised on a PC with several accounts).
 .PARAMETER AllowReattach
   Let Moonlight also bring a session that was left *disconnected* back to the screen without a password.
   Off by default: then Moonlight only takes over a live Remote Desktop session, and after a disconnected one
@@ -25,6 +30,7 @@ param(
     [switch]$ShowToken,
     [switch]$NewToken,
     [switch]$AllowReattach,
+    [AllowEmptyString()][string]$User,
     [int]$Port = 47800
 )
 $ErrorActionPreference = 'Stop'
@@ -72,17 +78,32 @@ New-Item -ItemType Directory -Force $dataDir | Out-Null
 & icacls $dataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 
 $token = $null
-if ((Test-Path $configPath) -and -not $NewToken) {
-    $token = (Get-Content $configPath -Raw | ConvertFrom-Json).token
-}
+$oldConfig = $null
+if (Test-Path $configPath) { $oldConfig = Get-Content $configPath -Raw | ConvertFrom-Json }
+if ($oldConfig -and -not $NewToken) { $token = $oldConfig.token }
 if (-not $token) {
     $bytes = New-Object byte[] 32
     [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     $token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 }
-[ordered]@{ token = $token; port = $Port; allowReattachDisconnected = [bool]$AllowReattach } |
+# The one user the agent serves: -User, else what is already saved, else who is signed in on the screen now.
+$allowedUser = $null
+if ($PSBoundParameters.ContainsKey("User")) {
+    $allowedUser = $User
+} else {
+    if ($oldConfig -and ($oldConfig.PSObject.Properties.Name -contains "allowedUser")) { $allowedUser = $oldConfig.allowedUser }
+    if (-not $allowedUser) { $allowedUser = (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName }
+    if (-not $allowedUser) { $allowedUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name }
+}
+
+[ordered]@{ token = $token; port = $Port; allowReattachDisconnected = [bool]$AllowReattach; allowedUser = [string]$allowedUser } |
     ConvertTo-Json | Set-Content -Path $configPath -Encoding UTF8
 Write-Host "Config written to $configPath (SYSTEM/Administrators only)"
+if ($allowedUser) {
+    Write-Host "The agent only serves this user: $allowedUser   (change with -User)"
+} else {
+    Write-Warning "The agent serves ANY user on this PC. Limit it with: .\install-agent.ps1 -User NAME"
+}
 if ($AllowReattach) {
     Write-Warning 'Reattach is ON: Moonlight can unlock a disconnected session on the host PC screen without a password.'
 } else {
@@ -90,7 +111,8 @@ if ($AllowReattach) {
 }
 
 # 3) Scheduled task: SYSTEM, at startup, restart if it stops
-$action    = New-ScheduledTaskAction -Execute (Join-Path $installDir $exeName) -WorkingDirectory $installDir
+# Quoted, so the path with a space in it can never be read as "C:Program" plus arguments.
+$action    = New-ScheduledTaskAction -Execute ("`"{0}`"" -f (Join-Path $installDir $exeName)) -WorkingDirectory $installDir
 $trigger   = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
@@ -131,7 +153,10 @@ $ts = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Wher
 if ($ts) {
     try {
         $s = Invoke-RestMethod -Uri "http://$($ts):$Port/status" -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 5
-        Write-Host "Agent answers on http://$($ts):$Port (console user: $($s.consoleUser))" -ForegroundColor Green
+        Write-Host "Agent $($s.agentVersion) answers on http://$($ts):$Port (signed in on the screen: $($s.consoleUser))" -ForegroundColor Green
+        if ($allowedUser -and $s.consoleUser -and ($s.consoleUser -ne $allowedUser) -and (($s.consoleUser -split "\\")[-1] -ne $allowedUser)) {
+            Write-Warning "The user on the screen ($($s.consoleUser)) is not the allowed user ($allowedUser). RemoteSwitch will not act for them. Fix with: .\install-agent.ps1 -User NAME"
+        }
     } catch {
         Write-Warning "Agent did not answer yet on $($ts):$Port. Check $dataDir\logs."
     }

@@ -16,6 +16,13 @@ public sealed class AgentConfig
     /// </summary>
     public bool AllowReattachDisconnected { get; set; }
 
+    /// <summary>
+    /// The only Windows user whose sessions the agent moves to the screen and whose clipboard it shares,
+    /// e.g. "PCNAME\name" or just "name". Set by install-agent.ps1. Empty means any user (not advised on a
+    /// PC with several accounts).
+    /// </summary>
+    public string AllowedUser { get; set; } = "";
+
     public static string DefaultDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RemoteSwitch");
 

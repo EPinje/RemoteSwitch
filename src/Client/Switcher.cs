@@ -12,9 +12,6 @@ public sealed class Switcher
 
     public Switcher(ClientConfig cfg) => _cfg = cfg;
 
-    /// <summary>When RemoteSwitch itself last closed Moonlight (switching, restarting, Lock). Auto-lock ignores those.</summary>
-    public DateTime LastSelfMoonlightClose { get; private set; } = DateTime.MinValue;
-
     /// <summary>The app the last Moonlight stream was started with.</summary>
     public string? LastMoonlightApp { get; private set; }
 
@@ -71,7 +68,10 @@ public sealed class Switcher
         {
             _cfg.RequireHost();
             if (await CloseMoonlightAsync())
+            {
                 progress?.Report("Closed Moonlight.");
+                await EndStreamQuietlyAsync(); // the stream ended on purpose: the host must not lock itself
+            }
 
             var psi = new ProcessStartInfo(MstscPath) { UseShellExecute = false };
             if (_cfg.RdpUseFile)
@@ -181,7 +181,29 @@ public sealed class Switcher
     {
         if (!File.Exists(_cfg.MoonlightPath))
             throw new SwitchException($"Moonlight not found at {_cfg.MoonlightPath}.");
-        Process.Start(new ProcessStartInfo(_cfg.MoonlightPath) { UseShellExecute = false });
+        using var p = Process.Start(new ProcessStartInfo(_cfg.MoonlightPath) { UseShellExecute = false });
+        if (p is not null) StreamState.MarkStarted(p);
+    }
+
+    /// <summary>Tells the agent that a stream is still running (see StreamLease on the agent).</summary>
+    public async Task<bool> KeepAliveAsync()
+    {
+        using var agent = new AgentClient(_cfg);
+        return await agent.KeepAliveAsync();
+    }
+
+    /// <summary>Tells the agent the stream ended on purpose. Failures are only logged.</summary>
+    public async Task EndStreamQuietlyAsync()
+    {
+        try
+        {
+            using var agent = new AgentClient(_cfg);
+            await agent.EndStreamAsync();
+        }
+        catch (SwitchException ex)
+        {
+            ClientLog.Write("Could not tell the host the stream ended: " + ex.Message);
+        }
     }
 
     public async Task<StatusDto> StatusAsync()
@@ -204,7 +226,12 @@ public sealed class Switcher
                 ? $"Remote Desktop: active (session {s.RdpSessionId}, {s.RdpUser})"
                 : "Remote Desktop: not active",
             s.StreamHostRunning ? "Apollo/Sunshine: running" : "Apollo/Sunshine: NOT running",
+            $"Agent version: {s.AgentVersion ?? "older than 0.4.0"}   (this app: {Protocol.Version})",
         };
+        if (s.AgentVersion != Protocol.Version)
+            lines.Add("The agent and this app are different versions: update the older one.");
+        if (s.AgentVersion is not null && s.AllowedUser is null)
+            lines.Add("The agent serves ANY user: rerun install-agent.ps1 to limit it to one.");
         return string.Join(Environment.NewLine, lines);
     }
 
@@ -242,7 +269,8 @@ public sealed class Switcher
         foreach (var a in SplitArgs(_cfg.MoonlightExtraArgs)) psi.ArgumentList.Add(a);
 
         ClientLog.Write($"Moonlight: launching stream {_cfg.EffectiveMoonlightHost} \"{app}\" {_cfg.MoonlightExtraArgs}");
-        Process.Start(psi);
+        using var p = Process.Start(psi);
+        if (p is not null) StreamState.MarkStarted(p);
     }
 
     /// <summary>Closes Moonlight if it runs. Returns true if something was closed.</summary>
@@ -251,14 +279,14 @@ public sealed class Switcher
         var procs = Process.GetProcessesByName("Moonlight");
         if (procs.Length == 0) return false;
 
-        LastSelfMoonlightClose = DateTime.UtcNow;
-
         foreach (var p in procs)
         {
             using (p)
             {
                 try
                 {
+                    // Note it first, so the tray app knows this was not you quitting Moonlight.
+                    StreamState.MarkSelfClosed(StreamState.KeyOf(p));
                     p.CloseMainWindow();
                     if (!await WaitExitAsync(p, TimeSpan.FromSeconds(5)))
                     {
@@ -272,12 +300,10 @@ public sealed class Switcher
                 }
             }
         }
-        LastSelfMoonlightClose = DateTime.UtcNow;
         ClientLog.Write("Closed Moonlight");
         return true;
     }
 
-    /// <summary>Closes Remote Desktop windows connected to the host PC (only called after the session was moved).</summary>
     /// <summary>Closes Remote Desktop windows connected to the host PC. Returns true if one was closed.</summary>
     private bool CloseRemoteDesktopWindows()
     {

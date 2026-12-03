@@ -54,7 +54,7 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
     /// <summary>Manual: send this PC's clipboard text to the host PC.</summary>
     public async Task<string> SendNowAsync()
     {
-        var text = ReadLocal() ?? throw new SwitchException("The clipboard here has no text.");
+        var text = ReadLocal() ?? throw new SwitchException("The clipboard here has no text, or its content is marked private.");
         await PushAsync(text, force: true);
         return $"Sent {text.Length} characters to the host PC's clipboard.";
     }
@@ -80,7 +80,7 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
 
     private void UpdateActive()
     {
-        var want = _cfg.ClipboardSync && _cfg.HasToken && MoonlightRunning();
+        var want = _cfg.ClipboardSync && _cfg.HasToken && StreamRunning();
         if (want == _active) return;
 
         _active = want;
@@ -91,7 +91,7 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
             _lastLogged = null;
             _paused = false;
             _poll.Start();
-            Log("Clipboard sync on (Moonlight is running)");
+            Log("Clipboard sync on (streaming)");
         }
         else
         {
@@ -222,11 +222,15 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         _agent = null;
     }
 
-    private static bool MoonlightRunning()
+    /// <summary>
+    /// True while a Moonlight that RemoteSwitch started is running. With ClipboardSyncAnyMoonlight, any
+    /// running Moonlight counts (also one started by hand, which may be streaming from a different PC).
+    /// </summary>
+    private bool StreamRunning()
     {
-        var procs = Process.GetProcessesByName("Moonlight");
-        foreach (var p in procs) p.Dispose();
-        return procs.Length > 0;
+        var running = StreamState.RunningMoonlight();
+        if (running.Count == 0) return false;
+        return _cfg.ClipboardSyncAnyMoonlight || running.Any(StreamState.WasStartedByUs);
     }
 
     private static string? ReadLocal()
@@ -235,7 +239,9 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         {
             try
             {
-                return Clipboard.ContainsText() ? Clipboard.GetText() : null;
+                if (!Clipboard.ContainsText()) return null;
+                if (ClipboardPrivacy.IsMarkedPrivateNow()) return null; // e.g. a password copied from a password manager
+                return Clipboard.GetText();
             }
             catch (ExternalException)
             {

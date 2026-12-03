@@ -1,0 +1,23 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Check PowerShell scripts
+        shell: pwsh
+        run: ./scripts/check-scripts.ps1
+      - name: Build
+        run: dotnet build RemoteSwitch.slnx -warnaserror

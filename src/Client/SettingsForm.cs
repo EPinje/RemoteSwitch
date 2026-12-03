@@ -19,7 +19,11 @@ public sealed class SettingsForm : Form
     private readonly CheckBox _rdpUseFile = new() { Text = "Open Remote Desktop from an .rdp file (shows Windows' publisher warning each time)", AutoSize = true };
     private readonly CheckBox _clipboardSync = new() { Text = "Sync clipboard text with the host PC while Moonlight is running", AutoSize = true };
     private readonly CheckBox _autoLock = new() { Text = "Lock the host PC when I quit Moonlight", AutoSize = true };
-    private readonly CheckBox _hotkeys = new() { Text = "Hotkeys: Ctrl+Alt+R = Remote Desktop, Ctrl+Alt+M = Moonlight, Ctrl+Alt+L = Lock (restart app to apply)", AutoSize = true };
+    private readonly CheckBox _syncAny = new() { Text = "Also sync the clipboard for a Moonlight I started myself (not through RemoteSwitch)", AutoSize = true };
+    private readonly CheckBox _hotkeys = new() { Text = "Use global hotkeys (restart RemoteSwitch after changing them)", AutoSize = true };
+    private readonly TextBox _hkRdp = new() { PlaceholderText = "e.g. Ctrl+Alt+R (empty = none)" };
+    private readonly TextBox _hkMoonlight = new() { PlaceholderText = "e.g. Ctrl+Alt+M (empty = none)" };
+    private readonly TextBox _hkLock = new() { PlaceholderText = "e.g. Ctrl+Alt+L (empty = none)" };
     private readonly Label _testResult = new() { AutoSize = true, MaximumSize = new Size(420, 0) };
 
     public SettingsForm(ClientConfig cfg)
@@ -64,13 +68,30 @@ public sealed class SettingsForm : Form
         Wide(_clipboard);
         Wide(_rdpUseFile);
         Wide(_clipboardSync);
+        Wide(_syncAny);
         Wide(_autoLock);
         Wide(_hotkeys);
+        Row("Hotkey: Remote Desktop", _hkRdp);
+        Row("Hotkey: Moonlight", _hkMoonlight);
+        Row("Hotkey: Lock host PC", _hkLock);
 
         var test = new Button { Text = "Test connection", AutoSize = true };
         test.Click += async (_, _) => await TestAsync();
         var ok = new Button { Text = "Save", AutoSize = true, DialogResult = DialogResult.OK };
-        ok.Click += (_, _) => SaveToConfig();
+        ok.Click += (_, _) =>
+        {
+            // Refuse hotkeys that can't be understood, and keep the dialog open.
+            var bad = new[] { _hkRdp, _hkMoonlight, _hkLock }
+                .Where(t => t.Text.Trim().Length > 0 && !HotkeyWindow.TryParse(t.Text, out _, out _))
+                .Select(t => t.Text.Trim()).ToList();
+            if (bad.Count > 0)
+            {
+                _testResult.Text = $"Not a valid hotkey: {string.Join(", ", bad)}. Write it like Ctrl+Alt+R.";
+                DialogResult = DialogResult.None;
+                return;
+            }
+            SaveToConfig();
+        };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
 
         var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill };
@@ -105,6 +126,10 @@ public sealed class SettingsForm : Form
         _clipboardSync.Checked = _cfg.ClipboardSync;
         _autoLock.Checked = _cfg.LockWhenMoonlightCloses;
         _hotkeys.Checked = _cfg.Hotkeys;
+        _syncAny.Checked = _cfg.ClipboardSyncAnyMoonlight;
+        _hkRdp.Text = _cfg.HotkeyRemoteDesktop;
+        _hkMoonlight.Text = _cfg.HotkeyMoonlight;
+        _hkLock.Text = _cfg.HotkeyLock;
     }
 
     private List<string> ParseApps() =>
@@ -137,6 +162,10 @@ public sealed class SettingsForm : Form
         _cfg.ClipboardSync = _clipboardSync.Checked;
         _cfg.LockWhenMoonlightCloses = _autoLock.Checked;
         _cfg.Hotkeys = _hotkeys.Checked;
+        _cfg.ClipboardSyncAnyMoonlight = _syncAny.Checked;
+        _cfg.HotkeyRemoteDesktop = _hkRdp.Text.Trim();
+        _cfg.HotkeyMoonlight = _hkMoonlight.Text.Trim();
+        _cfg.HotkeyLock = _hkLock.Text.Trim();
         _cfg.Save();
     }
 

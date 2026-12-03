@@ -16,11 +16,38 @@ public sealed class Sessions
     public static readonly TimeSpan PrepareWindow = TimeSpan.FromSeconds(15);
     private (int Id, string? User, DateTime At)? _prepared;
 
-    public Sessions(FileLog log, bool dryRun, bool allowReattachDisconnected)
+    private readonly string _allowedUser;
+
+    public Sessions(FileLog log, bool dryRun, bool allowReattachDisconnected, string? allowedUser = null)
     {
         _log = log;
         _dryRun = dryRun;
         _allowReattach = allowReattachDisconnected;
+        _allowedUser = (allowedUser ?? "").Trim();
+    }
+
+    /// <summary>
+    /// True when the agent may act on this user's session. With no allowed user configured, any user passes.
+    /// "PCNAME\name" must match fully; a bare "name" matches that user name in any domain.
+    /// </summary>
+    public bool IsAllowed(string? user)
+    {
+        if (_allowedUser.Length == 0) return true;
+        if (string.IsNullOrEmpty(user)) return false;
+        if (_allowedUser.Contains('\\'))
+            return string.Equals(user, _allowedUser, StringComparison.OrdinalIgnoreCase);
+        var name = user[(user.LastIndexOf('\\') + 1)..];
+        return string.Equals(name, _allowedUser, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Null when the user on the host's screen may be served; otherwise the reason why not.</summary>
+    public string? ConsoleUserRefusal()
+    {
+        if (_allowedUser.Length == 0) return null;
+        var consoleId = ConsoleSessionId();
+        var console = Enumerate().FirstOrDefault(s => s.Id == consoleId);
+        if (console is null || string.IsNullOrEmpty(console.User)) return null; // nobody signed in: handled elsewhere
+        return IsAllowed(console.User) ? null : "Another user is signed in on the host PC's screen.";
     }
 
     public StatusDto GetStatus()
@@ -42,7 +69,9 @@ public sealed class Sessions
             StreamHostRunning: StreamHostRunning(),
             Sessions: sessions,
             DryRun: _dryRun,
-            ConsoleLocked: hasUser && IsLocked(consoleId) == true);
+            ConsoleLocked: hasUser && IsLocked(consoleId) == true,
+            AgentVersion: Protocol.Version,
+            AllowedUser: _allowedUser.Length == 0 ? null : _allowedUser);
     }
 
     /// <summary>
@@ -115,7 +144,7 @@ public sealed class Sessions
             //    and a normal sign-in is needed, so nobody at the host PC gets an unlocked desktop unasked.
             var target = ActiveRdp(sessions);
             var disconnected = consoleHasUser ? null
-                : sessions.FirstOrDefault(s => s.State == "Disconnected" && !string.IsNullOrEmpty(s.User));
+                : sessions.FirstOrDefault(s => s.State == "Disconnected" && !string.IsNullOrEmpty(s.User) && IsAllowed(s.User));
 
             // 1b) The Remote Desktop session prepared a moment ago, which the client has just disconnected
             //     by closing its window. Only that session, same user, and only within PrepareWindow.
@@ -250,11 +279,12 @@ public sealed class Sessions
         }
     }
 
-    private static SessionInfo? ActiveRdp(IReadOnlyList<SessionInfo> sessions) =>
+    private SessionInfo? ActiveRdp(IReadOnlyList<SessionInfo> sessions) =>
         sessions.FirstOrDefault(s =>
             s.State == "Active" &&
             s.Station.StartsWith("RDP-Tcp#", StringComparison.OrdinalIgnoreCase) &&
-            !string.IsNullOrEmpty(s.User));
+            !string.IsNullOrEmpty(s.User) &&
+            IsAllowed(s.User));
 
     private static bool StreamHostRunning()
     {

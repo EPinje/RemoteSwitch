@@ -17,6 +17,7 @@ public static class NativeClipboard
         try
         {
             if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return null;
+            if (RemoteSwitch.Shared.ClipboardPrivacy.IsMarkedPrivate()) return null; // e.g. a password copied from a password manager
             var h = GetClipboardData(CF_UNICODETEXT);
             if (h == IntPtr.Zero) return null;
             var p = GlobalLock(h);

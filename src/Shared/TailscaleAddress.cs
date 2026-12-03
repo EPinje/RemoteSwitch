@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 
-namespace RemoteSwitch.Agent;
+namespace RemoteSwitch.Shared;
 
 /// <summary>Finds this machine's Tailscale IPv4 address (100.64.0.0/10 on the Tailscale adapter).</summary>
 public static class TailscaleAddress

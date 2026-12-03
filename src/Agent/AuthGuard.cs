@@ -53,6 +53,11 @@ public sealed class AuthGuard
                 return Result.Ok;
             }
 
+            // A request without any token is refused but not counted. Guessing needs a token, while requests
+            // without one (e.g. a web page poking at this port from the same PC as the tray app) must not be
+            // able to lock the real client out.
+            if (presented is null) return Result.Denied;
+
             tracker.Failures.Enqueue(now);
             while (tracker.Failures.Count > 0 && now - tracker.Failures.Peek() > Window)
                 tracker.Failures.Dequeue();

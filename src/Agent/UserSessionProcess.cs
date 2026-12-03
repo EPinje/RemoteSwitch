@@ -27,11 +27,15 @@ public sealed class ClipboardHost : IDisposable
     private StreamWriter? _toChild;
     private StreamReader? _fromChild;
 
-    public ClipboardHost(FileLog log)
+    private readonly bool _ownToken;
+
+    /// <param name="companionAsSelf">Testing only: run the companion as the current user instead of in-process.</param>
+    public ClipboardHost(FileLog log, bool companionAsSelf = false)
     {
         _log = log;
         using var me = WindowsIdentity.GetCurrent();
-        _useCompanion = me.IsSystem;
+        _ownToken = companionAsSelf && !me.IsSystem;
+        _useCompanion = me.IsSystem || _ownToken;
     }
 
     public async Task<long> SeqAsync(CancellationToken ct) =>
@@ -118,8 +122,18 @@ public sealed class ClipboardHost : IDisposable
 
     private void StartCompanion(int session)
     {
-        if (!WTSQueryUserToken(session, out var userToken))
+        IntPtr userToken;
+        if (_ownToken)
+        {
+            // Testing only: the current user's own token.
+            using var me = WindowsIdentity.GetCurrent();
+            if (!DuplicateTokenEx(me.Token, MAXIMUM_ALLOWED, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out userToken))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "DuplicateTokenEx (own token) failed");
+        }
+        else if (!WTSQueryUserToken(session, out userToken))
+        {
             throw new InvalidOperationException("Nobody is signed in on the host PC's screen.");
+        }
 
         using var userTokenHandle = new SafeAccessTokenHandle(userToken);
         if (!DuplicateTokenEx(userToken, MAXIMUM_ALLOWED, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out var primary))
@@ -130,24 +144,23 @@ public sealed class ClipboardHost : IDisposable
 
         var toChild = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
         var fromChild = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
+        var desktop = Marshal.StringToHGlobalUni(@"winsta0\default");
         try
         {
             var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Unknown exe path");
-            var si = new STARTUPINFO
-            {
-                cb = Marshal.SizeOf<STARTUPINFO>(),
-                lpDesktop = @"winsta0\default",
-                dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW,
-                wShowWindow = 0, // SW_HIDE
-                hStdInput = toChild.ClientSafePipeHandle.DangerousGetHandle(),
-                hStdOutput = fromChild.ClientSafePipeHandle.DangerousGetHandle(),
-                hStdError = fromChild.ClientSafePipeHandle.DangerousGetHandle(),
-            };
+            var stdin = toChild.ClientSafePipeHandle.DangerousGetHandle();
+            var stdout = fromChild.ClientSafePipeHandle.DangerousGetHandle();
 
-            var cmd = new StringBuilder($"\"{exe}\" --clipboard-companion");
-            if (!CreateProcessAsUser(primary, exe, cmd, IntPtr.Zero, IntPtr.Zero, true,
-                    CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, env, Path.GetDirectoryName(exe), ref si, out var pi))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessAsUser failed");
+            // The companion runs with the user's rights, while this agent runs as SYSTEM. Pass it exactly the
+            // two pipe handles and nothing else this process happens to have open. If the restricted start
+            // fails on some Windows build, fall back to the plain start so lock and clipboard keep working.
+            PROCESS_INFORMATION pi;
+            if (!TryCreate(primary, exe, env, desktop, stdin, stdout, restrictHandles: true, out pi, out var err))
+            {
+                _log.Warn($"Restricted companion start failed (error {err}); starting it the plain way.");
+                if (!TryCreate(primary, exe, env, desktop, stdin, stdout, restrictHandles: false, out pi, out err))
+                    throw new Win32Exception(err, "CreateProcessAsUser failed");
+            }
 
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
@@ -169,7 +182,68 @@ public sealed class ClipboardHost : IDisposable
         }
         finally
         {
+            Marshal.FreeHGlobal(desktop);
             if (env != IntPtr.Zero) DestroyEnvironmentBlock(env);
+        }
+    }
+
+    private static bool TryCreate(IntPtr token, string exe, IntPtr env, IntPtr desktop, IntPtr stdin, IntPtr stdout,
+        bool restrictHandles, out PROCESS_INFORMATION pi, out int error)
+    {
+        error = 0;
+        var six = new STARTUPINFOEX();
+        six.StartupInfo.cb = restrictHandles ? Marshal.SizeOf<STARTUPINFOEX>() : Marshal.SizeOf<STARTUPINFO>();
+        six.StartupInfo.lpDesktop = desktop;
+        six.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+        six.StartupInfo.wShowWindow = 0; // SW_HIDE
+        six.StartupInfo.hStdInput = stdin;
+        six.StartupInfo.hStdOutput = stdout;
+        six.StartupInfo.hStdError = stdout;
+
+        var flags = CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
+        var attrList = IntPtr.Zero;
+        var handleList = IntPtr.Zero;
+        var attrInitialized = false;
+        try
+        {
+            if (restrictHandles)
+            {
+                var size = IntPtr.Zero;
+                InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size); // asks for the size
+                attrList = Marshal.AllocHGlobal(size);
+                if (!InitializeProcThreadAttributeList(attrList, 1, 0, ref size))
+                {
+                    error = Marshal.GetLastWin32Error();
+                    pi = default;
+                    return false;
+                }
+                attrInitialized = true;
+
+                handleList = Marshal.AllocHGlobal(IntPtr.Size * 2);
+                Marshal.WriteIntPtr(handleList, 0, stdin);
+                Marshal.WriteIntPtr(handleList, IntPtr.Size, stdout);
+                if (!UpdateProcThreadAttribute(attrList, 0, (IntPtr)PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                        handleList, (IntPtr)(IntPtr.Size * 2), IntPtr.Zero, IntPtr.Zero))
+                {
+                    error = Marshal.GetLastWin32Error();
+                    pi = default;
+                    return false;
+                }
+                six.lpAttributeList = attrList;
+                flags |= EXTENDED_STARTUPINFO_PRESENT;
+            }
+
+            var cmd = new StringBuilder($"\"{exe}\" --clipboard-companion");
+            var ok = CreateProcessAsUser(token, exe, cmd, IntPtr.Zero, IntPtr.Zero, true, flags, env,
+                Path.GetDirectoryName(exe), ref six, out pi);
+            if (!ok) error = Marshal.GetLastWin32Error();
+            return ok;
+        }
+        finally
+        {
+            if (attrInitialized) DeleteProcThreadAttributeList(attrList);
+            if (attrList != IntPtr.Zero) Marshal.FreeHGlobal(attrList);
+            if (handleList != IntPtr.Zero) Marshal.FreeHGlobal(handleList);
         }
     }
 
@@ -201,13 +275,33 @@ public sealed class ClipboardHost : IDisposable
     private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
     private const uint CREATE_NO_WINDOW = 0x08000000;
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
+    private const int PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct STARTUPINFOEX
+    {
+        public STARTUPINFO StartupInfo;
+        public IntPtr lpAttributeList;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value,
+        IntPtr size, IntPtr previous, IntPtr returnSize);
+
+    [DllImport("kernel32.dll")]
+    private static extern void DeleteProcThreadAttributeList(IntPtr list);
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct STARTUPINFO
     {
         public int cb;
-        public string? lpReserved;
-        public string? lpDesktop;
-        public string? lpTitle;
+        public IntPtr lpReserved;
+        public IntPtr lpDesktop;
+        public IntPtr lpTitle;
         public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute;
         public int dwFlags;
         public short wShowWindow;
@@ -234,7 +328,7 @@ public sealed class ClipboardHost : IDisposable
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateProcessAsUser(IntPtr token, string app, StringBuilder cmd, IntPtr procAttr, IntPtr threadAttr,
-        bool inherit, uint flags, IntPtr env, string? cwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+        bool inherit, uint flags, IntPtr env, string? cwd, ref STARTUPINFOEX si, out PROCESS_INFORMATION pi);
 
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr h);
 }

@@ -56,7 +56,18 @@ public sealed class ClientConfig
     /// <summary>Lock the host PC when you quit Moonlight (not when RemoteSwitch closes it to switch).</summary>
     public bool LockWhenMoonlightCloses { get; set; } = true;
 
+    /// <summary>
+    /// Off (default): clipboard sync only runs for Moonlight started by RemoteSwitch. On: any running Moonlight
+    /// counts as a stream to the host PC, also one you started yourself or that streams from another PC.
+    /// </summary>
+    public bool ClipboardSyncAnyMoonlight { get; set; }
+
     public bool Hotkeys { get; set; } = true;
+
+    /// <summary>Global hotkeys, written like "Ctrl+Alt+R". Empty turns that one off.</summary>
+    public string HotkeyRemoteDesktop { get; set; } = "Ctrl+Alt+R";
+    public string HotkeyMoonlight { get; set; } = "Ctrl+Alt+M";
+    public string HotkeyLock { get; set; } = "Ctrl+Alt+L";
 
     /// <summary>DPAPI (CurrentUser) protected agent token, base64.</summary>
     public string ProtectedToken { get; set; } = "";

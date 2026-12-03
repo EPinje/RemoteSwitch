@@ -12,8 +12,11 @@ public sealed class TrayContext : ApplicationContext
     private readonly HotkeyWindow? _hotkeys;
     private readonly ClipboardSync _clipboard;
     private readonly System.Windows.Forms.Timer _moonlightWatch = new() { Interval = 2000 };
-    private HashSet<int> _moonlightPids = new();
+    private HashSet<string> _moonlight = new();   // running Moonlight processes, as StreamState keys
     private bool _checkingSignIn;
+    private int _ticks;
+    private bool _agentHasLease = true;           // false once an older agent answered "unknown" to a keepalive
+    private bool _keepAliveBusy;
     private readonly Icon _icon;
 
     /// <summary>If the host ends the stream within this time after you signed in, RemoteSwitch reconnects.</summary>
@@ -35,19 +38,21 @@ public sealed class TrayContext : ApplicationContext
         _tray.ContextMenuStrip.Opening += (_, _) => BuildMenu();
         _tray.DoubleClick += (_, _) => _ = RunAsync(() => _switcher.RemoteDesktopAsync(Progress()));
         _clipboard = new ClipboardSync(cfg, Notify);
-        _moonlightPids = MoonlightPids();
+        _moonlight = StreamState.RunningMoonlight();
         _moonlightWatch.Tick += async (_, _) => await WatchMoonlightAsync();
         _moonlightWatch.Start();
         BuildMenu();
 
+        var failed = new List<string>();
         if (cfg.Hotkeys)
         {
             _hotkeys = new HotkeyWindow();
-            var r = _hotkeys.RegisterCtrlAlt(Keys.R, () => _ = RunAsync(() => _switcher.RemoteDesktopAsync(Progress())));
-            var m = _hotkeys.RegisterCtrlAlt(Keys.M, () => _ = RunAsync(() => _switcher.MoonlightAsync(null, Progress())));
-            var l = _hotkeys.RegisterCtrlAlt(Keys.L, () => _ = RunAsync(_switcher.LockHostAsync));
-            if (!r || !m || !l)
-                Notify("Some hotkeys are taken by another app (Ctrl+Alt+R / M / L).", ToolTipIcon.Warning);
+            if (!_hotkeys.Register(cfg.HotkeyRemoteDesktop, () => _ = RunAsync(() => _switcher.RemoteDesktopAsync(Progress()))))
+                failed.Add(cfg.HotkeyRemoteDesktop);
+            if (!_hotkeys.Register(cfg.HotkeyMoonlight, () => _ = RunAsync(() => _switcher.MoonlightAsync(null, Progress()))))
+                failed.Add(cfg.HotkeyMoonlight);
+            if (!_hotkeys.Register(cfg.HotkeyLock, () => _ = RunAsync(_switcher.LockHostAsync)))
+                failed.Add(cfg.HotkeyLock);
         }
 
         if (!cfg.HasHost || !cfg.HasToken)
@@ -55,10 +60,26 @@ public sealed class TrayContext : ApplicationContext
             Notify("Enter the host PC's Tailscale address and the agent token in Settings.", ToolTipIcon.Info);
             ShowSettings();
         }
+        else if (failed.Count > 0)
+        {
+            Notify($"These hotkeys could not be set (taken by another app, or not understood): {string.Join(", ", failed)}. " +
+                   "Change them in Settings.", ToolTipIcon.Warning);
+        }
         else
         {
-            Notify("RemoteSwitch is running. Ctrl+Alt+R = Remote Desktop, Ctrl+Alt+M = Moonlight, Ctrl+Alt+L = Lock host PC.", ToolTipIcon.Info);
+            Notify($"RemoteSwitch {RemoteSwitch.Shared.Protocol.Version} is running. {HotkeySummary()}", ToolTipIcon.Info);
         }
+    }
+
+    private string? Shown(string hotkey) => _cfg.Hotkeys && !string.IsNullOrWhiteSpace(hotkey) ? hotkey.Trim() : null;
+
+    private string HotkeySummary()
+    {
+        var parts = new List<string>();
+        if (Shown(_cfg.HotkeyRemoteDesktop) is { } r) parts.Add($"{r} = Remote Desktop");
+        if (Shown(_cfg.HotkeyMoonlight) is { } m) parts.Add($"{m} = Moonlight");
+        if (Shown(_cfg.HotkeyLock) is { } l) parts.Add($"{l} = Lock host PC");
+        return parts.Count > 0 ? string.Join(", ", parts) + "." : "Right-click the tray icon for the menu.";
     }
 
     private void BuildMenu()
@@ -68,7 +89,7 @@ public sealed class TrayContext : ApplicationContext
 
         var rdp = new ToolStripMenuItem("Remote Desktop" + (_cfg.RdpUseAllMonitors ? " (all monitors)" : ""))
         {
-            ShortcutKeyDisplayString = _cfg.Hotkeys ? "Ctrl+Alt+R" : null,
+            ShortcutKeyDisplayString = Shown(_cfg.HotkeyRemoteDesktop),
             Font = new Font(m.Font, FontStyle.Bold),
         };
         rdp.Click += (_, _) => _ = RunAsync(() => _switcher.RemoteDesktopAsync(Progress()));
@@ -79,7 +100,7 @@ public sealed class TrayContext : ApplicationContext
         {
             var item = new ToolStripMenuItem(app)
             {
-                ShortcutKeyDisplayString = _cfg.Hotkeys && app == _cfg.DefaultPlayApp ? "Ctrl+Alt+M" : null,
+                ShortcutKeyDisplayString = app == _cfg.DefaultPlayApp ? Shown(_cfg.HotkeyMoonlight) : null,
             };
             var name = app;
             item.Click += (_, _) => _ = RunAsync(() => _switcher.MoonlightAsync(name, Progress()));
@@ -93,7 +114,7 @@ public sealed class TrayContext : ApplicationContext
 
         var lockHost = new ToolStripMenuItem("Lock host PC")
         {
-            ShortcutKeyDisplayString = _cfg.Hotkeys ? "Ctrl+Alt+L" : null,
+            ShortcutKeyDisplayString = Shown(_cfg.HotkeyLock),
         };
         lockHost.Click += (_, _) => _ = RunAsync(_switcher.LockHostAsync);
         m.Items.Add(lockHost);
@@ -104,7 +125,7 @@ public sealed class TrayContext : ApplicationContext
         {
             Checked = _cfg.ClipboardSync,
             CheckOnClick = true,
-            ToolTipText = _clipboard.Active ? "Active now (Moonlight is running)" : "Starts when Moonlight runs",
+            ToolTipText = _clipboard.Active ? "Active now (streaming)" : "Starts when RemoteSwitch starts Moonlight",
         };
         sync.CheckedChanged += (_, _) =>
         {
@@ -141,6 +162,7 @@ public sealed class TrayContext : ApplicationContext
         m.Items.Add(log);
 
         m.Items.Add(new ToolStripSeparator());
+        m.Items.Add(new ToolStripMenuItem($"RemoteSwitch {RemoteSwitch.Shared.Protocol.Version}") { Enabled = false });
         var exit = new ToolStripMenuItem("Exit");
         exit.Click += (_, _) => ExitThread();
         m.Items.Add(exit);
@@ -153,17 +175,26 @@ public sealed class TrayContext : ApplicationContext
     /// </summary>
     private async Task WatchMoonlightAsync()
     {
-        // Compare process ids, not just "is it running": a quick quit-and-restart between two checks
-        // would otherwise look like nothing happened.
-        var pids = MoonlightPids();
-        var running = pids.Count > 0;
-        var justClosed = _moonlightPids.Any(id => !pids.Contains(id));
-        _moonlightPids = pids;
+        // Compare the processes themselves, not just "is Moonlight running": a quick quit-and-restart
+        // between two checks would otherwise look like nothing happened.
+        var now = StreamState.RunningMoonlight();
+        var gone = _moonlight.Where(k => !now.Contains(k)).ToList();
+        _moonlight = now;
+        var running = now.Count > 0;
+
+        // While Moonlight runs, tell the host "still streaming". If this stops without a proper end
+        // (this PC sleeps, loses its network, or this app is closed), the host locks itself.
+        if (running && ++_ticks % (RemoteSwitch.Shared.Protocol.KeepAliveSeconds / 2) == 1)
+            _ = KeepAliveAsync();
+        if (!running) _ticks = 0;
 
         // A stream that started at the lock screen: notice the moment you sign in.
         if (running && _switcher.StreamStartedAtSignIn && _switcher.SignedInAt is null)
             await CheckSignInAsync();
 
+        // Only processes that you closed count. The ones RemoteSwitch closed itself (switching to
+        // Remote Desktop, restarting Moonlight, Lock) are noted in StreamState, also by one-shot commands.
+        var justClosed = gone.Any(k => !StreamState.WasSelfClosed(k));
         if (!justClosed) return;
 
         if (_switcher.StreamStartedAtSignIn)
@@ -183,10 +214,12 @@ public sealed class TrayContext : ApplicationContext
             }
         }
 
-        if (!_cfg.LockWhenMoonlightCloses || !_cfg.HasToken) return;
-
-        // RemoteSwitch closed Moonlight itself (switching to Remote Desktop, restarting, Lock): no auto-lock.
-        if (DateTime.UtcNow - _switcher.LastSelfMoonlightClose < TimeSpan.FromSeconds(20)) return;
+        if (!_cfg.HasToken) return;
+        if (!_cfg.LockWhenMoonlightCloses)
+        {
+            await _switcher.EndStreamQuietlyAsync(); // no auto-lock wanted: the host must not lock itself either
+            return;
+        }
 
         // You quit Moonlight: lock right away, even if you start it again a moment later.
         // You then sign in on the lock screen once; with the normal lock the stream continues.
@@ -199,6 +232,28 @@ public sealed class TrayContext : ApplicationContext
         {
             ClientLog.Write("Auto-lock failed: " + ex.Message);
             Notify("Moonlight closed, but the host PC could not be locked: " + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private async Task KeepAliveAsync()
+    {
+        if (_keepAliveBusy || !_agentHasLease || !_cfg.LockWhenMoonlightCloses || !_cfg.HasToken || !_cfg.HasHost) return;
+        _keepAliveBusy = true;
+        try
+        {
+            if (!await _switcher.KeepAliveAsync())
+            {
+                _agentHasLease = false;
+                ClientLog.Write("The host agent is older than 0.4.0: it will not lock by itself if this PC goes away.");
+            }
+        }
+        catch (SwitchException)
+        {
+            // Unreachable right now. If it stays that way, the host locks itself: that is the point.
+        }
+        finally
+        {
+            _keepAliveBusy = false;
         }
     }
 
@@ -222,14 +277,6 @@ public sealed class TrayContext : ApplicationContext
         {
             _checkingSignIn = false;
         }
-    }
-
-    private static HashSet<int> MoonlightPids()
-    {
-        var procs = System.Diagnostics.Process.GetProcessesByName("Moonlight");
-        var ids = procs.Select(p => p.Id).ToHashSet();
-        foreach (var p in procs) p.Dispose();
-        return ids;
     }
 
     private static bool MoonlightRunning()
@@ -289,7 +336,9 @@ public sealed class TrayContext : ApplicationContext
             if (_settings.DialogResult == DialogResult.OK)
             {
                 _clipboard.Reset();
-                Notify("Settings saved.", ToolTipIcon.Info);
+                _agentHasLease = true;
+                if (!_cfg.LockWhenMoonlightCloses) _ = _switcher.EndStreamQuietlyAsync();
+                Notify("Settings saved. Changed hotkeys apply after restarting RemoteSwitch.", ToolTipIcon.Info);
             }
             _settings = null;
         };

@@ -24,7 +24,7 @@ public sealed class AgentClient : IDisposable
         cfg.RequireHost();
         var token = cfg.GetToken() ?? throw new SwitchException("No agent token set. Open Settings and paste it.");
         _base = $"http://{cfg.HostAddress}:{cfg.AgentPort}";
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        _http = new HttpClient(TailscaleOnlyHandler(cfg.HostAddress)) { Timeout = TimeSpan.FromSeconds(8) };
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
 
@@ -44,6 +44,33 @@ public sealed class AgentClient : IDisposable
         catch (AgentTooOldException)
         {
             return null;
+        }
+    }
+
+    /// <summary>Tells the agent a stream is running. False when the agent is too old to know about it.</summary>
+    public async Task<bool> KeepAliveAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await SendAsync<LeaseDto>(HttpMethod.Post, Protocol.StreamKeepAlivePath, ct);
+            return true;
+        }
+        catch (AgentTooOldException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Tells the agent the stream ended on purpose, so it does not lock by itself.</summary>
+    public async Task EndStreamAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await SendAsync<LeaseDto>(HttpMethod.Post, Protocol.StreamEndPath, ct);
+        }
+        catch (AgentTooOldException)
+        {
+            // older agent: it has no lease to end
         }
     }
 
@@ -68,6 +95,8 @@ public sealed class AgentClient : IDisposable
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
+            if (ex.Message.Contains("Tailscale is not connected") || ex.InnerException?.Message.Contains("Tailscale is not connected") == true)
+                throw new SwitchException("Tailscale is not connected on this PC. Connect it and try again.");
             throw new SwitchException($"Host agent not reachable at {_base}. Is the host PC on and Tailscale connected?");
         }
 
@@ -101,6 +130,40 @@ public sealed class AgentClient : IDisposable
                    ?? throw new SwitchException("Host agent sent an empty answer.");
         }
     }
+
+    /// <summary>
+    /// Sends only through this PC's Tailscale adapter. The token and clipboard text travel as plain HTTP inside
+    /// Tailscale's encrypted tunnel. Without this, a PC with Tailscale switched off could send them to whatever
+    /// machine on the local network happens to use the same 100.x address.
+    /// (A loopback address is used as it is, for local testing.)
+    /// </summary>
+    private static SocketsHttpHandler TailscaleOnlyHandler(string host) => new()
+    {
+        UseProxy = false,
+        ConnectCallback = async (context, ct) =>
+        {
+            var target = context.DnsEndPoint;
+            var socket = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork,
+                System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                var isLoopback = IPAddress.TryParse(target.Host, out var ip) && IPAddress.IsLoopback(ip);
+                if (!isLoopback)
+                {
+                    var local = TailscaleAddress.Find()
+                        ?? throw new HttpRequestException("Tailscale is not connected on this PC.");
+                    socket.Bind(new IPEndPoint(local, 0));
+                }
+                await socket.ConnectAsync(target, ct);
+                return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        },
+    };
 
     /// <summary>Pulls the readable "detail" out of an error reply, if there is one.</summary>
     private static string? ProblemDetail(string body)
