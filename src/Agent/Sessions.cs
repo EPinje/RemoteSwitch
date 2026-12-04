@@ -193,41 +193,120 @@ public sealed class Sessions
                     : new ToConsoleResultDto(false, false, "Nobody is signed in: sign in on the lock screen in Moonlight.", NeedsSignIn: true);
             }
 
-            var args = $"{target.Id} /dest:console";
             if (_dryRun)
             {
-                _log.Info($"[dry-run] would run: tscon {args}");
-                return new ToConsoleResultDto(false, false, $"Dry run: would run 'tscon {args}' for {target.User}.");
+                _log.Info($"[dry-run] would run: tscon {target.Id} /dest:console");
+                return new ToConsoleResultDto(false, false, $"Dry run: would run 'tscon {target.Id} /dest:console' for {target.User}.");
             }
 
-            var tscon = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tscon.exe");
-            var psi = new ProcessStartInfo(tscon, args)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-
-            _log.Info($"Running: tscon {args} (user {target.User}, station {target.Station})");
-            using var p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start tscon.exe");
-            var stdout = p.StandardOutput.ReadToEndAsync(ct);
-            var stderr = p.StandardError.ReadToEndAsync(ct);
-            await p.WaitForExitAsync(ct);
-            var output = ((await stdout) + " " + (await stderr)).Trim();
-
-            if (p.ExitCode != 0)
-            {
-                _log.Error($"tscon failed with exit code {p.ExitCode}: {output}");
-                return new ToConsoleResultDto(false, false, $"tscon failed (exit {p.ExitCode}): {output}");
-            }
-
-            _log.Info($"Session {target.Id} moved to console");
-            return new ToConsoleResultDto(true, false, $"Moved session {target.Id} ({target.User}) to the console.");
+            var error = await RunTsconAsync(target, ct);
+            return error is null
+                ? new ToConsoleResultDto(true, false, $"Moved session {target.Id} ({target.User}) to the console.")
+                : new ToConsoleResultDto(false, false, error);
         }
         finally
         {
             _moveLock.Release();
+        }
+    }
+
+    /// <summary>Moves a session to the host's own screen with tscon. Returns null on success, else the error.</summary>
+    private async Task<string?> RunTsconAsync(SessionInfo target, CancellationToken ct)
+    {
+        var args = $"{target.Id} /dest:console";
+        var tscon = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tscon.exe");
+        var psi = new ProcessStartInfo(tscon, args)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+
+        _log.Info($"Running: tscon {args} (user {target.User}, station {target.Station})");
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start tscon.exe");
+        var stdout = p.StandardOutput.ReadToEndAsync(ct);
+        var stderr = p.StandardError.ReadToEndAsync(ct);
+        await p.WaitForExitAsync(ct);
+        var output = ((await stdout) + " " + (await stderr)).Trim();
+
+        if (p.ExitCode != 0)
+        {
+            _log.Error($"tscon failed with exit code {p.ExitCode}: {output}");
+            return $"tscon failed (exit {p.ExitCode}): {output}";
+        }
+
+        _log.Info($"Session {target.Id} moved to console");
+        return null;
+    }
+
+    /// <summary>
+    /// Runs until cancelled. When a Remote Desktop session of the allowed user is left disconnected (the
+    /// window was closed, or the connection dropped), it is moved back to the host PC's own screen and
+    /// locked at once. The host then is in the same state as after Start → Lock: signing in, at the PC or
+    /// through Moonlight from any device, is a plain unlock, so Apollo keeps running and a stream survives.
+    /// If the lock can't be confirmed, the session is disconnected again: the screen is never left open.
+    /// </summary>
+    public async Task RunReturnLoopAsync(ClipboardHost sessionHelper, CancellationToken ct)
+    {
+        var watch = new ReturnWatch();
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(1000, ct);
+                await _moveLock.WaitAsync(ct);
+                try
+                {
+                    var now = DateTime.UtcNow;
+                    int? preparedId = _prepared is { } prep && now - prep.At < PrepareWindow ? prep.Id : null;
+                    var target = watch.Step(Enumerate(), ConsoleSessionId(), IsAllowed, preparedId, now);
+                    if (target is not null) await ReturnLockedAsync(target, sessionHelper, ct);
+                }
+                finally
+                {
+                    _moveLock.Release();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Return-to-screen check failed: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>Caller holds <see cref="_moveLock"/>.</summary>
+    private async Task ReturnLockedAsync(SessionInfo target, ClipboardHost sessionHelper, CancellationToken ct)
+    {
+        if (_dryRun)
+        {
+            _log.Info($"[dry-run] Remote Desktop left session {target.Id} ({target.User}) disconnected: " +
+                      $"would run 'tscon {target.Id} /dest:console' and lock");
+            return;
+        }
+
+        _log.Info($"Remote Desktop left session {target.Id} ({target.User}) disconnected: returning it to the screen, locked");
+        if (await RunTsconAsync(target, ct) is not null) return; // still disconnected, so still locked
+
+        // The session is on the screen and open until the lock lands: lock right away, and no matter what
+        // goes wrong from here, end with the session either locked or disconnected again.
+        var locked = false;
+        try
+        {
+            for (var i = 0; i < 30 && ConsoleSessionId() != target.Id; i++) await Task.Delay(100, ct);
+            locked = (await LockCoreAsync(sessionHelper, ct)).Locked;
+        }
+        finally
+        {
+            if (!locked && IsLocked(target.Id) != true)
+            {
+                _log.Warn($"Could not confirm the lock of session {target.Id}; disconnecting it again.");
+                WTSDisconnectSession(IntPtr.Zero, target.Id, false);
+            }
         }
     }
 
@@ -241,6 +320,18 @@ public sealed class Sessions
     {
         await _moveLock.WaitAsync(ct);
         try
+        {
+            return await LockCoreAsync(sessionHelper, ct);
+        }
+        finally
+        {
+            _moveLock.Release();
+        }
+    }
+
+    /// <summary>Caller holds <see cref="_moveLock"/>.</summary>
+    private async Task<LockResultDto> LockCoreAsync(ClipboardHost sessionHelper, CancellationToken ct)
+    {
         {
             var consoleId = ConsoleSessionId();
             var console = Enumerate().FirstOrDefault(s => s.Id == consoleId);
@@ -286,10 +377,6 @@ public sealed class Sessions
 
             _log.Info($"Locked (disconnected): console session {consoleId} ({console.User})");
             return new LockResultDto(true, $"Host PC locked ({console.User}).");
-        }
-        finally
-        {
-            _moveLock.Release();
         }
     }
 

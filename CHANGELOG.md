@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+- **After Remote Desktop, the host PC goes back to its normal locked state.** When you close Remote Desktop yourself, or the connection drops, the agent moves your session back to the host PC's own screen and locks it at once. Signing in through Moonlight is then a plain unlock, so the stream no longer ends when you sign in. It works from any device, also one without RemoteSwitch. `install-agent.ps1 -KeepDisconnected` keeps the old behaviour.
+- The switch from Remote Desktop to Moonlight with RemoteSwitch is unchanged: it still opens on your desktop without signing in.
+- The tray app says "Sign in on the lock screen" when it starts Moonlight on a locked host PC.
+
+Only the agent needs this update for the new behaviour: rerun `install-agent.ps1` as administrator on the host PC.
+
 ## 0.4.1
 - **Fixed: the installer could save a user name that doesn't exist.** On some PCs Windows reports the signed-in user as `Name\PCNAME\user`. The agent then served nobody: switching to Moonlight left Remote Desktop open, and clipboard sync stayed paused. `install-agent.ps1` now checks every name against Windows, and replaces a wrong saved name when you run it again.
 - When a Remote Desktop session belongs to a user the agent doesn't serve, the switch to Moonlight stops with a message that says so.

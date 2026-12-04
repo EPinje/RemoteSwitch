@@ -60,10 +60,14 @@ AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.Cancel();
 
 log.Info($"RemoteSwitch agent {Protocol.Version} starting ({(dev ? "DEV / dry run" : "normal")}), config {configPath}, " +
          $"reattach disconnected sessions: {(config.AllowReattachDisconnected ? "ON" : "off")}, " +
+         $"return to the screen locked after Remote Desktop: {(config.ReturnToScreenLocked ? "on" : "OFF")}, " +
          $"allowed user: {(string.IsNullOrWhiteSpace(config.AllowedUser) ? "ANY (set one with install-agent.ps1 -User)" : config.AllowedUser)}");
 
 // The host locks itself when a stream's keepalives stop without a proper end.
 _ = lease.RunAsync(ct => sessions.LockAsync(clipboard, ct), stop.Token);
+
+// A session that Remote Desktop leaves disconnected goes back to the host's own screen, locked.
+if (config.ReturnToScreenLocked) _ = sessions.RunReturnLoopAsync(clipboard, stop.Token);
 
 while (!stop.IsCancellationRequested)
 {

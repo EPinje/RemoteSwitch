@@ -66,6 +66,7 @@ Options:
 | `-NewToken` | Replace the token (enter the new one in the tray app's Settings) |
 | `-User NAME` | The one user the agent serves, e.g. `PCNAME\name` or `name`. `-User ""` allows any user, which isn't advised on a PC with several accounts |
 | `-AllowReattach` | See [Moonlight](#moonlight). Off by default |
+| `-KeepDisconnected` | Don't move a session back to the host PC's screen when Remote Desktop ends. See [Moonlight](#moonlight) |
 
 ### 3. This PC
 1. Run `RemoteSwitch.exe`. Settings opens the first time.
@@ -90,9 +91,9 @@ RemoteSwitch starts Remote Desktop with `mstsc /v:<address> /multimon`, not from
 
 ### Moonlight
 - **Right after a live Remote Desktop session:** RemoteSwitch tells the agent which session to expect, closes Remote Desktop on this PC, and the agent then moves that session to the host PC's own screen. Moonlight opens on your desktop without signing in. The agent accepts that just-closed session for 15 seconds only.
-- **After a session that was left disconnected** (you closed Remote Desktop yourself, without signing out), RemoteSwitch does **not** unlock it. Moonlight shows the sign-in screen, and you sign in with your PIN or password. When you do, Apollo ends the stream as Windows swaps your session onto the screen; RemoteSwitch then starts the stream again by itself, once.
+- **After you closed Remote Desktop yourself** (or the connection dropped), the agent moves your session back to the host PC's own screen and locks it at once. The host PC is then in the same state as after Start → Lock. Moonlight shows the lock screen, you sign in with your PIN or password, and the stream keeps running. This also works for Moonlight on a device without RemoteSwitch, such as a tablet.
 
-  To let RemoteSwitch unlock such a session too, install the agent with `-AllowReattach`.
+  Why this matters: Windows by itself leaves the session disconnected. Signing in then swaps your session onto the screen, Apollo restarts for the new session, and the stream ends. With `-KeepDisconnected` the agent leaves it that way; RemoteSwitch then starts the stream again by itself, once, after you sign in. To let RemoteSwitch unlock such a disconnected session without a password, install the agent with `-AllowReattach`.
 - **With Moonlight only** (no Remote Desktop before), RemoteSwitch just starts Moonlight.
 
 Tip: turn on **Quit app on host PC after ending stream** in Moonlight's settings. Otherwise Apollo keeps the app, and with "Virtual Display" a virtual screen, running after you disconnect, which can leave the host PC's real monitor black.

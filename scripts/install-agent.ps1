@@ -25,11 +25,16 @@
   Off by default: then Moonlight only takes over a live Remote Desktop session, and after a disconnected one
   you sign in on the lock screen in Moonlight. Each run of this script sets the option again (on only
   when the switch is given).
+.PARAMETER KeepDisconnected
+  Leave a session disconnected when Remote Desktop ends, as Windows does by itself. Without this switch
+  the agent moves that session back to this PC's own screen and locks it at once, so signing in through
+  Moonlight is a plain unlock and the stream survives. Each run of this script sets the option again.
 #>
 param(
     [switch]$ShowToken,
     [switch]$NewToken,
     [switch]$AllowReattach,
+    [switch]$KeepDisconnected,
     [AllowEmptyString()][string]$User,
     [int]$Port = 47800
 )
@@ -123,7 +128,7 @@ if ($PSBoundParameters.ContainsKey("User")) {
     if (-not $allowedUser) { $allowedUser = Resolve-WindowsUser ([Security.Principal.WindowsIdentity]::GetCurrent().Name) }
 }
 
-[ordered]@{ token = $token; port = $Port; allowReattachDisconnected = [bool]$AllowReattach; allowedUser = [string]$allowedUser } |
+[ordered]@{ token = $token; port = $Port; allowReattachDisconnected = [bool]$AllowReattach; returnToScreenLocked = (-not $KeepDisconnected); allowedUser = [string]$allowedUser } |
     ConvertTo-Json | Set-Content -Path $configPath -Encoding UTF8
 Write-Host "Config written to $configPath (SYSTEM/Administrators only)"
 if ($allowedUser) {
@@ -135,6 +140,11 @@ if ($AllowReattach) {
     Write-Warning 'Reattach is ON: Moonlight can unlock a disconnected session on the host PC screen without a password.'
 } else {
     Write-Host 'Reattach is off: after a disconnected session, sign in on the lock screen in Moonlight.'
+}
+if ($KeepDisconnected) {
+    Write-Host 'Sessions stay disconnected after Remote Desktop (-KeepDisconnected).'
+} else {
+    Write-Host 'After Remote Desktop ends, the session goes back to this screen, locked.'
 }
 
 # 3) Scheduled task: SYSTEM, at startup, restart if it stops

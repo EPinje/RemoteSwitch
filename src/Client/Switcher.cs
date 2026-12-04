@@ -148,7 +148,7 @@ public sealed class Switcher
             LastMoonlightApp = app;
             StreamStartedAtSignIn = result.NeedsSignIn;
             SignedInAt = null;
-            return result.NeedsSignIn
+            return result.NeedsSignIn || (result.AlreadyOnConsole && before.ConsoleLocked)
                 ? $"Moonlight: streaming \"{app}\". Sign in on the lock screen."
                 : $"Moonlight: streaming \"{app}\".";
         }

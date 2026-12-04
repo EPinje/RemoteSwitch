@@ -23,6 +23,13 @@ public sealed class AgentConfig
     /// </summary>
     public string AllowedUser { get; set; } = "";
 
+    /// <summary>
+    /// When true (the default), a session that Remote Desktop leaves disconnected is moved back to the host
+    /// PC's own screen and locked at once, so the PC is in its normal locked state. Signing in through
+    /// Moonlight is then a plain unlock and the stream survives. install-agent.ps1 -KeepDisconnected turns it off.
+    /// </summary>
+    public bool ReturnToScreenLocked { get; set; } = true;
+
     public static string DefaultDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RemoteSwitch");
 
